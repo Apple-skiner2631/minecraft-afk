@@ -328,6 +328,8 @@ app.post('/api/action', requireAuth, async (req, res) => {
       blockContainers = !!value;
     } else if (type === 'setHotbar') {
       bot.setQuickBarSlot(parseInt(slot));
+    } else if (type === 'chat') {
+      if (value) bot.chat(String(value));
     } else if (type === 'dropAll') {
       for (let i = 0; i < 46; i++) {
         const item = bot.inventory.slots[i];
@@ -360,21 +362,27 @@ body{min-height:100vh;background:linear-gradient(160deg,#0b1426,#132a4a,#0e1c33)
 .header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
 .header h1{font-size:20px;color:#7ec8ff}
 .header .info{font-size:12px;color:#8ab4d4}
-.controls{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.controls{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
 .btn{padding:7px 14px;border-radius:8px;border:1px solid rgba(100,180,255,0.3);background:rgba(30,60,100,0.6);color:#c0d8f0;cursor:pointer;font-size:12px;transition:all 0.2s}
 .btn:hover{background:rgba(50,100,180,0.5);border-color:#7ec8ff}
 .btn.on{background:rgba(40,140,80,0.5);border-color:#4caf70;color:#a0f0b0}
 .btn.danger{background:rgba(140,40,40,0.5);border-color:#e07070}
-.grid{display:grid;grid-template-columns:repeat(9,44px);gap:3px;margin:0 auto 12px;justify-content:center}
+.grid{display:grid;grid-template-columns:repeat(9,44px);gap:3px;margin:0 auto 10px;justify-content:center}
+.armor-grid{display:grid;grid-template-columns:repeat(5,44px);gap:3px;margin:0 auto 10px;justify-content:center}
 .slot{width:44px;height:44px;background:rgba(20,40,70,0.85);border:2px solid rgba(80,130,180,0.35);border-radius:5px;display:flex;align-items:center;justify-content:center;cursor:pointer;position:relative;transition:all 0.12s}
 .slot:hover{border-color:#7ec8ff;transform:scale(1.08)}
 .slot img{width:32px;height:32px;image-rendering:pixelated;pointer-events:none}
 .slot .count{position:absolute;bottom:1px;right:3px;font-size:11px;font-weight:700;color:#fff;text-shadow:1px 1px 2px #000;pointer-events:none}
 .slot.active{border-color:#4caf70;box-shadow:0 0 8px rgba(76,175,112,0.5)}
-.label{font-size:11px;color:#6a9cc0;margin:10px 0 4px;text-align:center}
-.status{font-size:12px;color:#6a9cc0;text-align:center;margin-top:12px}
+.label{font-size:11px;color:#6a9cc0;margin:8px 0 4px;text-align:center}
+.status{font-size:12px;color:#6a9cc0;text-align:center;margin-top:10px}
 a.logout{color:#7ec8ff;text-decoration:none;font-size:12px}
 .section{background:rgba(15,30,55,0.5);border-radius:12px;padding:12px;margin-bottom:12px;border:1px solid rgba(80,130,180,0.2)}
+.chat-box{display:flex;gap:8px;margin-top:8px}
+.chat-box input{flex:1;padding:8px 12px;border-radius:8px;border:1px solid rgba(100,180,255,0.3);background:rgba(20,40,70,0.8);color:#d0e4ff;font-size:13px;outline:none}
+.chat-box input:focus{border-color:#7ec8ff}
+.chat-box button{padding:8px 16px;border-radius:8px;border:none;background:#5865F2;color:#fff;cursor:pointer;font-size:13px}
+.armor-label{font-size:9px;color:#5a8ab0;text-align:center}
 </style></head><body>
 <div class="header">
   <h1>Inventory Control</h1>
@@ -390,7 +398,13 @@ a.logout{color:#7ec8ff;text-decoration:none;font-size:12px}
   <button class="btn danger" onclick="doAction('dropAll')">Drop All</button>
   <button class="btn" onclick="refresh()">Refresh</button>
 </div>
+<div class="chat-box">
+  <input id="chatInput" placeholder="輸入指令或聊天內容..." onkeydown="if(event.key==='Enter')sendChat()">
+  <button onclick="sendChat()">Send</button>
 </div>
+</div>
+<div class="label">Armor (Helmet / Chest / Legs / Boots / Offhand)</div>
+<div class="armor-grid" id="armorInv"></div>
 <div class="label">Inventory</div>
 <div class="grid" id="mainInv"></div>
 <div class="label">Hotbar</div>
@@ -414,9 +428,12 @@ function render() {
   setBtn('btnRight','RightClick',inv.rightClick);
   setBtn('btnHold','RightHold',inv.rightHold);
   setBtn('btnBlock','BlockCont',inv.blockContainers);
+  const armor = document.getElementById('armorInv');
   const main = document.getElementById('mainInv');
   const hot = document.getElementById('hotbar');
-  main.innerHTML = ''; hot.innerHTML = '';
+  armor.innerHTML = ''; main.innerHTML = ''; hot.innerHTML = '';
+  // armor slots: 5 helmet, 6 chest, 7 legs, 8 boots, 45 offhand
+  [5,6,7,8,45].forEach(i => armor.appendChild(makeSlot(i)));
   for (let i = 9; i < 36; i++) main.appendChild(makeSlot(i));
   for (let i = 36; i < 45; i++) hot.appendChild(makeSlot(i, true));
 }
@@ -458,6 +475,14 @@ async function toggle(type) {
   const key = map[type] || type;
   const val = !inv[key];
   await fetch('/api/action', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type,value:val})});
+  setTimeout(refresh, 200);
+}
+async function sendChat() {
+  const input = document.getElementById('chatInput');
+  const msg = input.value.trim();
+  if (!msg) return;
+  await fetch('/api/action', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'chat',value:msg})});
+  input.value = '';
   setTimeout(refresh, 200);
 }
 refresh();
