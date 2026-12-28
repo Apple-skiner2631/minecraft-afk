@@ -1,6 +1,6 @@
 require('dotenv').config();
 const { Client, GatewayIntentBits, REST, Routes, SlashCommandBuilder, EmbedBuilder } = require('discord.js');
-const mineflayer = require('@wp2508/mineflayer');
+const mineflayer = require('mineflayer');
 const fs = require('fs');
 const express = require('express');
 
@@ -10,7 +10,7 @@ const DISCORD_CLIENT_ID = process.env.DISCORD_CLIENT_ID;
 const OWNER_ID = process.env.OWNER_ID; // 只有這個 Discord 使用者可以控制
 const MC_HOST = process.env.MC_HOST || 'localhost';
 const MC_PORT = parseInt(process.env.MC_PORT || '25565');
-const MC_VERSION = process.env.MC_VERSION || '26.3';
+const MC_VERSION = process.env.MC_VERSION || '26.1';
 const PROFILES_FOLDER = process.env.PROFILES_FOLDER || './profiles'; // token 快取位置
 
 if (!DISCORD_TOKEN || !DISCORD_CLIENT_ID || !OWNER_ID) {
