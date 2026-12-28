@@ -2,6 +2,7 @@ require('dotenv').config();
 const { Client, GatewayIntentBits, REST, Routes, SlashCommandBuilder, EmbedBuilder } = require('discord.js');
 const mineflayer = require('mineflayer');
 const fs = require('fs');
+const express = require('express');
 
 // ==================== 環境變數 ====================
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN;
@@ -377,6 +378,36 @@ discord.on('interactionCreate', async (interaction) => {
       await interaction.reply({ content: replyContent, ephemeral: true });
     }
   }
+});
+
+// ==================== HTTP Server (給 Render Web Service 用) ====================
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+app.get('/', (req, res) => {
+  res.json({
+    status: 'ok',
+    botConnected: isConnected,
+    username: bot?.username || null,
+    sneak: sneakEnabled,
+    leftClick: leftClickEnabled,
+    rightClick: rightClickEnabled,
+    rightHold: rightHoldEnabled
+  });
+});
+
+app.get('/health', (req, res) => {
+  res.status(200).send('OK');
+});
+
+// 給 Cron Job 用來保持服務不休眠
+app.get('/keepalive', (req, res) => {
+  console.log(`[KeepAlive] 收到 Cron 請求 ${new Date().toISOString()}`);
+  res.status(200).json({ ok: true, time: new Date().toISOString(), connected: isConnected });
+});
+
+app.listen(PORT, () => {
+  console.log(`🌐 HTTP Server 運行於 port ${PORT}`);
 });
 
 discord.once('ready', async () => {
