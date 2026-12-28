@@ -91,7 +91,7 @@ function stopAllActions() {
   if (bot && bot.entity) {
     bot.setControlState('sneak', false);
     bot.setControlState('attack', false);
-    bot.setControlState('use', false);
+    
   }
   sneakEnabled = leftClickEnabled = rightClickEnabled = rightHoldEnabled = false;
 }
@@ -109,7 +109,7 @@ function startActionLoop() {
       setTimeout(() => { if (bot) bot.setControlState('attack', false); }, 30);
     }
     if (rightClickEnabled && tick % 6 === 0) bot.activateItem();
-    bot.setControlState('use', rightHoldEnabled);
+    if (rightHoldEnabled) bot.activateItem();
   }, 50);
 }
 
@@ -132,6 +132,9 @@ function getInventoryData() {
     username: bot.username,
     connected: isConnected,
     sneak: sneakEnabled,
+    leftClick: leftClickEnabled,
+    rightClick: rightClickEnabled,
+    rightHold: rightHoldEnabled,
     blockContainers
   };
 }
@@ -181,7 +184,7 @@ discord.on('interactionCreate', async (interaction) => {
       await interaction.reply({ content: `RightClick ${rightClickEnabled ? 'ON' : 'OFF'}`, flags: 64 });
     } else if (name === 'righthold') {
       rightHoldEnabled = interaction.options.getBoolean('enable');
-      if (bot) bot.setControlState('use', rightHoldEnabled);
+      if (bot) 
       ensureLoop();
       await interaction.reply({ content: `RightHold ${rightHoldEnabled ? 'ON' : 'OFF'}`, flags: 64 });
     } else if (name === 'rightonce') {
@@ -312,6 +315,15 @@ app.post('/api/action', requireAuth, async (req, res) => {
       sneakEnabled = !!value;
       bot.setControlState('sneak', sneakEnabled);
       ensureLoop();
+    } else if (type === 'leftclick') {
+      leftClickEnabled = !!value;
+      ensureLoop();
+    } else if (type === 'rightclick') {
+      rightClickEnabled = !!value;
+      ensureLoop();
+    } else if (type === 'righthold') {
+      rightHoldEnabled = !!value;
+      ensureLoop();
     } else if (type === 'blockContainers') {
       blockContainers = !!value;
     } else if (type === 'setHotbar') {
@@ -344,93 +356,112 @@ app.get('/inventory', requireAuth, (req, res) => {
 <title>Inventory Control</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
-body{min-height:100vh;background:linear-gradient(160deg,#0b1426,#132a4a,#0e1c33);font-family:system-ui,sans-serif;color:#d0e4ff;padding:20px}
-.header{display:flex;justify-content:space-between;align-items:center;margin-bottom:24px;animation:fadeIn 0.5s}
-.header h1{font-size:22px;color:#7ec8ff}
-.header .info{font-size:13px;color:#8ab4d4}
-.controls{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:20px;animation:fadeIn 0.6s}
-.btn{padding:8px 16px;border-radius:8px;border:1px solid rgba(100,180,255,0.3);background:rgba(30,60,100,0.6);color:#c0d8f0;cursor:pointer;font-size:13px;transition:all 0.2s}
+body{min-height:100vh;background:linear-gradient(160deg,#0b1426,#132a4a,#0e1c33);font-family:system-ui,sans-serif;color:#d0e4ff;padding:16px}
+.header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+.header h1{font-size:20px;color:#7ec8ff}
+.header .info{font-size:12px;color:#8ab4d4}
+.controls{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.btn{padding:7px 14px;border-radius:8px;border:1px solid rgba(100,180,255,0.3);background:rgba(30,60,100,0.6);color:#c0d8f0;cursor:pointer;font-size:12px;transition:all 0.2s}
 .btn:hover{background:rgba(50,100,180,0.5);border-color:#7ec8ff}
 .btn.on{background:rgba(40,140,80,0.5);border-color:#4caf70;color:#a0f0b0}
 .btn.danger{background:rgba(140,40,40,0.5);border-color:#e07070}
-.grid{display:grid;grid-template-columns:repeat(9,48px);gap:4px;margin:0 auto 16px;animation:fadeIn 0.7s}
-.slot{width:48px;height:48px;background:rgba(20,40,70,0.8);border:2px solid rgba(80,130,180,0.4);border-radius:6px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;position:relative;transition:all 0.15s;font-size:10px;text-align:center;overflow:hidden}
-.slot:hover{border-color:#7ec8ff;background:rgba(40,80,140,0.6);transform:scale(1.05)}
-.slot .count{position:absolute;bottom:2px;right:4px;font-size:11px;font-weight:700;color:#fff;text-shadow:1px 1px 2px #000}
-.slot .name{font-size:9px;color:#a0c4e0;max-width:44px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hotbar{margin-top:8px}
-.label{font-size:12px;color:#6a9cc0;margin:12px 0 6px;text-align:center}
-@keyframes fadeIn{from{opacity:0;transform:translateY(15px)}to{opacity:1;transform:translateY(0)}}
-.status{font-size:12px;color:#6a9cc0;text-align:center;margin-top:16px}
-a.logout{color:#7ec8ff;text-decoration:none;font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(9,44px);gap:3px;margin:0 auto 12px;justify-content:center}
+.slot{width:44px;height:44px;background:rgba(20,40,70,0.85);border:2px solid rgba(80,130,180,0.35);border-radius:5px;display:flex;align-items:center;justify-content:center;cursor:pointer;position:relative;transition:all 0.12s}
+.slot:hover{border-color:#7ec8ff;transform:scale(1.08)}
+.slot img{width:32px;height:32px;image-rendering:pixelated;pointer-events:none}
+.slot .count{position:absolute;bottom:1px;right:3px;font-size:11px;font-weight:700;color:#fff;text-shadow:1px 1px 2px #000;pointer-events:none}
+.slot.active{border-color:#4caf70;box-shadow:0 0 8px rgba(76,175,112,0.5)}
+.label{font-size:11px;color:#6a9cc0;margin:10px 0 4px;text-align:center}
+.status{font-size:12px;color:#6a9cc0;text-align:center;margin-top:12px}
+a.logout{color:#7ec8ff;text-decoration:none;font-size:12px}
+.section{background:rgba(15,30,55,0.5);border-radius:12px;padding:12px;margin-bottom:12px;border:1px solid rgba(80,130,180,0.2)}
 </style></head><body>
 <div class="header">
   <h1>Inventory Control</h1>
   <div><span class="info" id="userInfo"></span> <a class="logout" href="/logout">Logout</a></div>
 </div>
+<div class="section">
 <div class="controls">
-  <button class="btn" id="btnSneak" onclick="toggle('sneak')">Sneak: OFF</button>
-  <button class="btn" id="btnBlock" onclick="toggle('blockContainers')">Block Containers: OFF</button>
+  <button class="btn" id="btnSneak" onclick="toggle('sneak')">Sneak OFF</button>
+  <button class="btn" id="btnLeft" onclick="toggle('leftclick')">LeftClick OFF</button>
+  <button class="btn" id="btnRight" onclick="toggle('rightclick')">RightClick OFF</button>
+  <button class="btn" id="btnHold" onclick="toggle('righthold')">RightHold OFF</button>
+  <button class="btn" id="btnBlock" onclick="toggle('blockContainers')">BlockCont OFF</button>
   <button class="btn danger" onclick="doAction('dropAll')">Drop All</button>
   <button class="btn" onclick="refresh()">Refresh</button>
 </div>
-<div class="label">Main Inventory</div>
+</div>
+<div class="label">Inventory</div>
 <div class="grid" id="mainInv"></div>
-<div class="label">Hotbar (click to select)</div>
-<div class="grid hotbar" id="hotbar"></div>
+<div class="label">Hotbar</div>
+<div class="grid" id="hotbar"></div>
 <div class="status" id="status">Loading...</div>
 <script>
 let inv = {};
+const ICON = (name) => 'https://mc.nerothe.com/img/1.21/' + name.replace('minecraft:','') + '.png';
 async function refresh() {
   try {
     const r = await fetch('/api/inventory');
     inv = await r.json();
     render();
-  } catch(e) { document.getElementById('status').textContent = 'Error loading'; }
+  } catch(e) { document.getElementById('status').textContent = 'Error'; }
 }
 function render() {
-  document.getElementById('userInfo').textContent = inv.username || '-';
-  document.getElementById('status').textContent = inv.connected ? 'Connected' : 'Disconnected';
-  document.getElementById('btnSneak').textContent = 'Sneak: ' + (inv.sneak ? 'ON' : 'OFF');
-  document.getElementById('btnSneak').className = 'btn' + (inv.sneak ? ' on' : '');
-  document.getElementById('btnBlock').textContent = 'Block Containers: ' + (inv.blockContainers ? 'ON' : 'OFF');
-  document.getElementById('btnBlock').className = 'btn' + (inv.blockContainers ? ' on' : '');
+  document.getElementById('userInfo').textContent = (inv.username||'-') + (inv.connected?' ●':' ○');
+  document.getElementById('status').textContent = inv.connected ? 'Online' : 'Offline';
+  setBtn('btnSneak','Sneak',inv.sneak);
+  setBtn('btnLeft','LeftClick',inv.leftClick);
+  setBtn('btnRight','RightClick',inv.rightClick);
+  setBtn('btnHold','RightHold',inv.rightHold);
+  setBtn('btnBlock','BlockCont',inv.blockContainers);
   const main = document.getElementById('mainInv');
   const hot = document.getElementById('hotbar');
   main.innerHTML = ''; hot.innerHTML = '';
   for (let i = 9; i < 36; i++) main.appendChild(makeSlot(i));
   for (let i = 36; i < 45; i++) hot.appendChild(makeSlot(i, true));
 }
+function setBtn(id, label, on) {
+  const el = document.getElementById(id);
+  el.textContent = label + ' ' + (on ? 'ON' : 'OFF');
+  el.className = 'btn' + (on ? ' on' : '');
+}
 function makeSlot(i, isHotbar) {
   const d = document.createElement('div');
-  d.className = 'slot';
+  d.className = 'slot' + (isHotbar && inv.quickBarSlot === i-36 ? ' active' : '');
   const item = inv.slots && inv.slots[i];
   if (item) {
-    d.innerHTML = '<div class="name">' + item.name.replace('minecraft:','') + '</div><div class="count">' + item.count + '</div>';
+    const img = document.createElement('img');
+    img.src = ICON(item.name);
+    img.onerror = () => { img.style.display='none'; d.innerHTML = '<span style="font-size:8px">'+item.name.replace('minecraft:','')+'</span>'; };
+    d.appendChild(img);
+    if (item.count > 1) {
+      const c = document.createElement('div');
+      c.className = 'count';
+      c.textContent = item.count;
+      d.appendChild(c);
+    }
   }
-  if (isHotbar && inv.quickBarSlot === i - 36) d.style.borderColor = '#4caf70';
   d.oncontextmenu = (e) => { e.preventDefault(); clickSlot(i, 'right'); };
-  d.onclick = () => {
-    if (isHotbar) doAction('setHotbar', i - 36);
-    else clickSlot(i, 'left');
-  };
+  d.onclick = () => { if (isHotbar) doAction('setHotbar', i-36); else clickSlot(i, 'left'); };
   return d;
 }
 async function clickSlot(slot, mouse) {
-  await fetch('/api/action', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ type:'click', slot, value: mouse }) });
-  setTimeout(refresh, 200);
+  await fetch('/api/action', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'click',slot,value:mouse})});
+  setTimeout(refresh, 250);
 }
 async function doAction(type, slot) {
-  await fetch('/api/action', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ type, slot }) });
+  await fetch('/api/action', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type,slot})});
   setTimeout(refresh, 300);
 }
 async function toggle(type) {
-  const val = type === 'sneak' ? !inv.sneak : !inv.blockContainers;
-  await fetch('/api/action', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ type, value: val }) });
+  const map = {sneak:'sneak',leftclick:'leftClick',rightclick:'rightClick',righthold:'rightHold',blockContainers:'blockContainers'};
+  const key = map[type] || type;
+  const val = !inv[key];
+  await fetch('/api/action', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type,value:val})});
   setTimeout(refresh, 200);
 }
 refresh();
-setInterval(refresh, 3000);
+setInterval(refresh, 2500);
 </script></body></html>`);
 });
 
