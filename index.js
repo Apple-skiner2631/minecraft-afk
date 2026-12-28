@@ -1,6 +1,6 @@
 require('dotenv').config();
 const { Client, GatewayIntentBits, REST, Routes, SlashCommandBuilder, EmbedBuilder } = require('discord.js');
-const mineflayer = require('mineflayer');
+const mineflayer = require('@wp2508/mineflayer');
 const fs = require('fs');
 const express = require('express');
 
