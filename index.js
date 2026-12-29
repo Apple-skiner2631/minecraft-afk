@@ -6,6 +6,7 @@ const path = require('path');
 const express = require('express');
 const session = require('express-session');
 const fetch = require('node-fetch');
+const Vec3 = require('vec3');
 
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN;
 const DISCORD_CLIENT_ID = process.env.DISCORD_CLIENT_ID;
@@ -130,22 +131,51 @@ function startLoop() {
       if (lockLook) { try { bot.look(lockYaw, lockPitch, true); } catch (e) {} }
     }
 
+    async function doRightClick() {
+      try {
+        const block = bot.blockAtCursor(4.5);
+        if (block && block.name !== 'air') {
+          try {
+            await bot.activateBlock(block);
+          } catch (e1) {
+            try {
+              const faces = [
+                new Vec3(0, 1, 0), new Vec3(0, -1, 0),
+                new Vec3(1, 0, 0), new Vec3(-1, 0, 0),
+                new Vec3(0, 0, 1), new Vec3(0, 0, -1)
+              ];
+              let placed = false;
+              for (const face of faces) {
+                try {
+                  await bot.placeBlock(block, face);
+                  placed = true;
+                  break;
+                } catch (e2) {}
+              }
+              if (!placed) bot.activateItem(false);
+            } catch (e3) {
+              bot.activateItem(false);
+            }
+          }
+        } else {
+          bot.activateItem(false);
+        }
+      } catch (e) {
+        try { bot.activateItem(false); } catch (e4) {}
+      }
+      if (lockLook) { try { bot.look(lockYaw, lockPitch, true); } catch (e) {} }
+    }
+
     if (rightClickOn) {
       rightClickCounter++;
       if (rightClickCounter >= 6) {
         rightClickCounter = 0;
-        try {
-          bot.activateItem(false);
-        } catch (e) {}
-        if (lockLook) { try { bot.look(lockYaw, lockPitch, true); } catch (e) {} }
+        doRightClick();
       }
     }
 
     if (rightHoldOn) {
-      try {
-        bot.activateItem(false);
-      } catch (e) {}
-      if (lockLook) { try { bot.look(lockYaw, lockPitch, true); } catch (e) {} }
+      doRightClick();
     }
   }, 50);
 }
