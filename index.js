@@ -96,11 +96,14 @@ function startLoop() {
         leftClickCounter = 0;
         try {
           bot.swingArm('right');
-          const entity = bot.entityAtCursor(4);
-          if (entity) bot.attack(entity);
-          else {
+          const entity = bot.entityAtCursor(3.5);
+          if (entity && entity.type !== 'object') {
+            bot.attack(entity, true);
+          } else {
             const block = bot.blockAtCursor(4);
-            if (block) bot.dig(block, true).catch(() => {});
+            if (block && block.name !== 'air') {
+              bot.dig(block, true).catch(() => {});
+            }
           }
         } catch (e) {}
       }
@@ -110,12 +113,26 @@ function startLoop() {
       rightClickCounter++;
       if (rightClickCounter >= 6) {
         rightClickCounter = 0;
-        try { bot.activateItem(false); } catch (e) {}
+        try {
+          const block = bot.blockAtCursor(4);
+          if (block && block.name !== 'air') {
+            bot.activateBlock(block).catch(() => { try { bot.activateItem(false); } catch (e2) {} });
+          } else {
+            bot.activateItem(false);
+          }
+        } catch (e) {}
       }
     }
 
     if (rightHoldOn) {
-      try { bot.activateItem(false); } catch (e) {}
+      try {
+        const block = bot.blockAtCursor(4);
+        if (block && block.name !== 'air') {
+          bot.activateBlock(block).catch(() => { try { bot.activateItem(false); } catch (e2) {} });
+        } else {
+          bot.activateItem(false);
+        }
+      } catch (e) {}
     }
   }, 50);
 }
@@ -496,6 +513,29 @@ app.post('/api/action', requireAuth, async (req, res) => {
       const mouse = value === 'right' ? 1 : 0;
       try { await bot.clickWindow(s, mouse, 0); } catch (e) {}
     }
+    else if (type === 'swap') {
+      const a = parseInt(slot);
+      const b = parseInt(value);
+      try {
+        await bot.clickWindow(a, 0, 0);
+        await bot.clickWindow(b, 0, 0);
+        await bot.clickWindow(a, 0, 0);
+      } catch (e) {}
+    }
+    else if (type === 'dropOne') {
+      const s = parseInt(slot);
+      try {
+        await bot.clickWindow(s, 0, 0);
+        await bot.clickWindow(-999, 0, 0);
+      } catch (e) {}
+    }
+    else if (type === 'dropStack') {
+      const s = parseInt(slot);
+      const item = bot.inventory.slots[s];
+      if (item) {
+        try { await bot.tossStack(item); } catch (e) {}
+      }
+    }
     res.json({ ok: true, inv: getInv() });
   } catch (e) {
     res.json({ ok: false, error: e.message });
@@ -504,41 +544,51 @@ app.post('/api/action', requireAuth, async (req, res) => {
 
 app.get('/inventory', requireAuth, (req, res) => {
   res.send(`<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Inventory Control</title>
+<title>Inventory</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
-body{min-height:100vh;background:linear-gradient(160deg,#0b1426,#132a4a,#0e1c33);font-family:system-ui,sans-serif;color:#d0e4ff;padding:14px}
-.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
-.top h1{font-size:18px;color:#7ec8ff}
-.info{font-size:12px;color:#8ab4d4}
-a{color:#7ec8ff;text-decoration:none;font-size:12px}
-.panel{background:rgba(15,30,55,.55);border:1px solid rgba(80,130,180,.22);border-radius:12px;padding:12px;margin-bottom:12px}
-.row{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
-.btn{padding:7px 12px;border-radius:8px;border:1px solid rgba(100,180,255,.3);background:rgba(30,60,100,.55);color:#c0d8f0;cursor:pointer;font-size:12px}
-.btn:hover{background:rgba(50,100,180,.45)}
-.btn.on{background:rgba(40,140,80,.45);border-color:#4caf70;color:#a0f0b0}
-.btn.red{background:rgba(140,40,40,.45);border-color:#e07070}
-.btn.blue{background:rgba(50,80,180,.5);border-color:#7090e0}
-.chat{display:flex;gap:6px}
-.chat input{flex:1;padding:8px 10px;border-radius:8px;border:1px solid rgba(100,180,255,.3);background:rgba(20,40,70,.8);color:#d0e4ff;font-size:13px;outline:none}
-.chat button{padding:8px 14px;border-radius:8px;border:none;background:#5865F2;color:#fff;cursor:pointer}
-.label{font-size:11px;color:#6a9cc0;margin:8px 0 4px;text-align:center}
-.grid{display:grid;gap:4px;justify-content:center;margin:0 auto 8px}
-.grid.main{grid-template-columns:repeat(9,56px)}
-.grid.hot{grid-template-columns:repeat(9,56px)}
-.grid.armor{grid-template-columns:repeat(5,56px)}
-.slot{width:56px;height:56px;background:rgba(20,40,70,.85);border:2px solid rgba(80,130,180,.35);border-radius:6px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;position:relative;font-size:9px;text-align:center;padding:2px;overflow:hidden;word-break:break-all;line-height:1.1}
-.slot:hover{border-color:#7ec8ff;transform:scale(1.04)}
-.slot.active{border-color:#4caf70;box-shadow:0 0 8px rgba(76,175,112,.45)}
-.slot .cnt{position:absolute;bottom:2px;right:4px;font-size:12px;font-weight:700;color:#fff;text-shadow:1px 1px 2px #000}
-.status{text-align:center;font-size:12px;color:#6a9cc0;margin-top:8px}
-.join-row input{width:140px;padding:6px 8px;border-radius:6px;border:1px solid rgba(100,180,255,.3);background:rgba(20,40,70,.8);color:#d0e4ff;font-size:12px}
+body{min-height:100vh;background:#1a1a2e;font-family:system-ui,sans-serif;color:#ddd;padding:12px}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px}
+.top h1{font-size:16px;color:#7ec8ff}
+.info{font-size:12px;color:#9ab}
+a{color:#7ec8ff;font-size:12px;text-decoration:none}
+.panel{background:#16213e;border:1px solid #2a3a5c;border-radius:10px;padding:10px;margin-bottom:10px}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.btn{padding:6px 11px;border-radius:6px;border:1px solid #3a5080;background:#1e2d4a;color:#cde;cursor:pointer;font-size:12px}
+.btn:hover{background:#2a4060}
+.btn.on{background:#1a5c35;border-color:#3d9a5f;color:#b8f0c8}
+.btn.red{background:#5c1a1a;border-color:#a33}
+.btn.blue{background:#1a3a6c;border-color:#4a7ad0}
+.chat{display:flex;gap:6px}.chat input{flex:1;padding:7px 10px;border-radius:6px;border:1px solid #3a5080;background:#0f1a30;color:#dde;font-size:13px;outline:none}
+.chat button{padding:7px 12px;border-radius:6px;border:none;background:#5865F2;color:#fff;cursor:pointer;font-size:12px}
+.join-row input{width:130px;padding:5px 8px;border-radius:6px;border:1px solid #3a5080;background:#0f1a30;color:#dde;font-size:12px}
+.mc{width:max-content;margin:12px auto;background:#c6c6c6;border:3px solid #555;border-radius:2px;padding:10px 12px 12px;box-shadow:inset 2px 2px 0 #fff, inset -2px -2px 0 #555, 4px 4px 0 rgba(0,0,0,.35);image-rendering:pixelated;user-select:none}
+.mc-title{font-size:13px;color:#404040;margin-bottom:6px;font-family:monospace}
+.mc-top{display:flex;gap:10px;margin-bottom:10px;align-items:flex-start}
+.armor{display:flex;flex-direction:column;gap:2px}
+.craft-wrap{display:flex;align-items:center;gap:6px;margin-left:8px}
+.craft{display:grid;grid-template-columns:repeat(2,40px);gap:2px}
+.result{width:40px;height:40px}
+.offhand-wrap{margin-left:auto;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:10px;color:#555}
+.grid{display:grid;gap:2px}
+.grid.main{grid-template-columns:repeat(9,40px);margin:6px 0}
+.grid.hot{grid-template-columns:repeat(9,40px)}
+.slot{width:40px;height:40px;background:#8b8b8b;border:2px solid;border-color:#373737 #fff #fff #373737;position:relative;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:9px;color:#111;text-align:center;line-height:1.05;overflow:hidden;word-break:break-all;padding:1px}
+.slot:hover{outline:1px solid #fff}
+.slot.active{outline:2px solid #ff0}
+.slot .cnt{position:absolute;right:2px;bottom:1px;font-size:11px;font-weight:700;color:#fff;text-shadow:1px 1px 0 #000, -1px -1px 0 #000}
+.slot.drag-over{outline:2px solid #4af;background:#9ab}
+.slot.dragging{opacity:.45}
+.status{text-align:center;font-size:12px;color:#8ab;margin-top:8px}
+#ctx{display:none;position:fixed;z-index:99;background:#2b2b2b;border:1px solid #666;border-radius:6px;min-width:140px;box-shadow:0 6px 20px rgba(0,0,0,.5);padding:4px 0}
+#ctx div{padding:8px 14px;font-size:13px;cursor:pointer;color:#eee}
+#ctx div:hover{background:#444}
+.cursor-item{position:fixed;pointer-events:none;z-index:100;width:36px;height:36px;background:rgba(139,139,139,.9);border:1px solid #333;font-size:9px;display:flex;align-items:center;justify-content:center;text-align:center;color:#111}
 </style></head><body>
 <div class="top">
   <h1>Inventory Control</h1>
   <div><span class="info" id="userInfo">-</span> · <a href="/logout">Logout</a></div>
 </div>
-
 <div class="panel">
   <div class="row">
     <button class="btn blue" onclick="doJoin()">Join</button>
@@ -553,7 +603,7 @@ a{color:#7ec8ff;text-decoration:none;font-size:12px}
     <button class="btn" onclick="refresh()">Refresh</button>
   </div>
   <div class="row join-row">
-    <input id="joinIp" placeholder="IP" value="">
+    <input id="joinIp" placeholder="IP">
     <input id="joinPort" placeholder="Port" value="25565" style="width:70px">
   </div>
   <div class="chat">
@@ -562,16 +612,39 @@ a{color:#7ec8ff;text-decoration:none;font-size:12px}
   </div>
 </div>
 
-<div class="label">Armor</div>
-<div class="grid armor" id="armor"></div>
-<div class="label">Inventory</div>
-<div class="grid main" id="main"></div>
-<div class="label">Hotbar</div>
-<div class="grid hot" id="hot"></div>
+<div class="mc">
+  <div class="mc-title">Inventory</div>
+  <div class="mc-top">
+    <div class="armor" id="armor"></div>
+    <div class="craft-wrap">
+      <div class="craft" id="craft"></div>
+      <div style="font-size:18px;color:#555">→</div>
+      <div class="slot result" id="craftResult"></div>
+    </div>
+    <div class="offhand-wrap"><div class="slot" id="offhand"></div>off</div>
+  </div>
+  <div class="grid main" id="main"></div>
+  <div class="grid hot" id="hot"></div>
+</div>
 <div class="status" id="status">Loading...</div>
+<div id="ctx"></div>
+<div class="cursor-item" id="cursorItem" style="display:none"></div>
 
 <script>
 let inv={};
+let dragFrom=null;
+let ctxSlot=null;
+const cursorEl=document.getElementById('cursorItem');
+const ctxEl=document.getElementById('ctx');
+
+document.addEventListener('mousemove',e=>{
+  if(cursorEl.style.display==='block'){
+    cursorEl.style.left=(e.clientX+12)+'px';
+    cursorEl.style.top=(e.clientY+12)+'px';
+  }
+});
+document.addEventListener('click',()=>{ctxEl.style.display='none'});
+
 async function refresh(){
   try{const r=await fetch('/api/inventory');inv=await r.json();render()}catch(e){document.getElementById('status').textContent='Error'}
 }
@@ -586,28 +659,86 @@ function render(){
   setBtn('btnHold','RightHold',inv.rightHold);
   setBtn('btnBlock','BlockCont',inv.blockContainers);
   const armor=document.getElementById('armor');
+  const craft=document.getElementById('craft');
   const main=document.getElementById('main');
   const hot=document.getElementById('hot');
-  armor.innerHTML='';main.innerHTML='';hot.innerHTML='';
-  [5,6,7,8,45].forEach(i=>armor.appendChild(mk(i)));
+  armor.innerHTML='';craft.innerHTML='';main.innerHTML='';hot.innerHTML='';
+  [5,6,7,8].forEach(i=>armor.appendChild(mk(i)));
+  [1,2,3,4].forEach(i=>craft.appendChild(mk(i)));
+  const cr=document.getElementById('craftResult');
+  cr.replaceWith(mk(0,'craftResult'));
+  const oh=document.getElementById('offhand');
+  const oh2=mk(45);
+  oh2.id='offhand';
+  oh.replaceWith(oh2);
   for(let i=9;i<36;i++) main.appendChild(mk(i));
   for(let i=36;i<45;i++) hot.appendChild(mk(i,true));
 }
 function setBtn(id,lab,on){const el=document.getElementById(id);el.textContent=lab+' '+(on?'ON':'OFF');el.className='btn'+(on?' on':'')}
+function itemText(it){
+  if(!it) return '';
+  const n=it.name.replace('minecraft:','');
+  return n+(it.count>1?'<div class="cnt">'+it.count+'</div>':'');
+}
 function mk(i,isHot){
   const d=document.createElement('div');
-  d.className='slot'+(isHot&&inv.quickBarSlot===i-36?' active':'');
+  d.className='slot'+(isHot===true&&inv.quickBarSlot===i-36?' active':'');
+  d.dataset.slot=i;
   const it=inv.slots&&inv.slots[i];
-  if(it){
-    const n=it.name.replace('minecraft:','');
-    d.innerHTML=n+(it.count>1?'<div class="cnt">'+it.count+'</div>':'');
-  }
-  d.oncontextmenu=e=>{e.preventDefault();click(i,'right')};
-  d.onclick=()=>{if(isHot)act('setHotbar',i-36);else click(i,'left')};
+  d.innerHTML=itemText(it);
+  d.draggable=!!it;
+  d.ondragstart=e=>{
+    if(!it){e.preventDefault();return}
+    dragFrom=i;
+    d.classList.add('dragging');
+    e.dataTransfer.effectAllowed='move';
+    cursorEl.innerHTML=itemText(it);
+    cursorEl.style.display='block';
+  };
+  d.ondragend=()=>{d.classList.remove('dragging');cursorEl.style.display='none';dragFrom=null};
+  d.ondragover=e=>{e.preventDefault();d.classList.add('drag-over')};
+  d.ondragleave=()=>d.classList.remove('drag-over');
+  d.ondrop=async e=>{
+    e.preventDefault();d.classList.remove('drag-over');cursorEl.style.display='none';
+    if(dragFrom===null||dragFrom===i) return;
+    await swapSlots(dragFrom,i);
+    dragFrom=null;
+  };
+  d.onclick=async e=>{
+    if(isHot===true){await act('setHotbar',i-36);return}
+  };
+  d.oncontextmenu=e=>{
+    e.preventDefault();
+    ctxSlot=i;
+    ctxEl.innerHTML='';
+    const items=[
+      {t:'丟出 1 個',a:'dropOne'},
+      {t:'丟出整組',a:'dropStack'},
+      {t:'左鍵點擊',a:'clickLeft'},
+      {t:'右鍵分半',a:'clickRight'}
+    ];
+    items.forEach(x=>{
+      const el=document.createElement('div');
+      el.textContent=x.t;
+      el.onclick=ev=>{ev.stopPropagation();ctxEl.style.display='none';doCtx(x.a)};
+      ctxEl.appendChild(el);
+    });
+    ctxEl.style.display='block';
+    ctxEl.style.left=e.clientX+'px';
+    ctxEl.style.top=e.clientY+'px';
+  };
   return d;
 }
-async function click(slot,mouse){
-  await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'click',slot,value:mouse})});
+async function swapSlots(a,b){
+  await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'swap',slot:a,value:b})});
+  setTimeout(refresh,200);
+}
+async function doCtx(a){
+  if(ctxSlot===null) return;
+  if(a==='dropOne') await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'dropOne',slot:ctxSlot})});
+  if(a==='dropStack') await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'dropStack',slot:ctxSlot})});
+  if(a==='clickLeft') await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'click',slot:ctxSlot,value:'left'})});
+  if(a==='clickRight') await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'click',slot:ctxSlot,value:'right'})});
   setTimeout(refresh,200);
 }
 async function act(type,slot){
@@ -638,7 +769,7 @@ async function sendChat(){
   el.value='';
 }
 refresh();
-setInterval(refresh,2000);
+setInterval(refresh,2500);
 </script></body></html>`);
 });
 
