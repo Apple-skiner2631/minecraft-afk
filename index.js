@@ -135,14 +135,18 @@ async function loadProfilesFromDiscord() {
     const ch = await discord.channels.fetch(STORAGE_CHANNEL_ID);
     if (!ch) return;
     const messages = await ch.messages.fetch({ limit: 20 });
-    const mine = messages.find(m => m.author.id === discord.user.id && m.content.startsWith('AFK_PROFILE:'));
+    const mine = messages.find(m =>
+      m.author.id === discord.user.id &&
+      m.attachments.size > 0 &&
+      [...m.attachments.values()].some(a => a.name === 'afk-profiles.json')
+    );
     if (!mine) {
       console.log('No saved profile in storage channel');
       return;
     }
-    const b64 = mine.content.slice('AFK_PROFILE:'.length);
-    const json = Buffer.from(b64, 'base64').toString('utf8');
-    const data = JSON.parse(json);
+    const att = [...mine.attachments.values()].find(a => a.name === 'afk-profiles.json');
+    const res = await fetch(att.url);
+    const data = await res.json();
     if (!fs.existsSync(PROFILES_FOLDER)) fs.mkdirSync(PROFILES_FOLDER, { recursive: true });
     for (const [name, body] of Object.entries(data)) {
       fs.writeFileSync(path.join(PROFILES_FOLDER, name), body, 'utf8');
@@ -162,25 +166,30 @@ async function saveProfilesToDiscord() {
     const data = {};
     for (const name of files) {
       const fp = path.join(PROFILES_FOLDER, name);
-      if (fs.statSync(fp).isFile()) {
+      if (fs.statSync(fp).isFile() && name !== 'afk-profiles.json') {
         data[name] = fs.readFileSync(fp, 'utf8');
       }
     }
-    const b64 = Buffer.from(JSON.stringify(data)).toString('base64');
-    const content = 'AFK_PROFILE:' + b64;
-    if (content.length > 1900) {
-      console.log('Profile data too large for Discord message, skip save');
-      return;
-    }
+    const tmp = path.join(PROFILES_FOLDER, 'afk-profiles.json');
+    fs.writeFileSync(tmp, JSON.stringify(data), 'utf8');
     const ch = await discord.channels.fetch(STORAGE_CHANNEL_ID);
     if (!ch) return;
     const messages = await ch.messages.fetch({ limit: 20 });
-    const old = messages.filter(m => m.author.id === discord.user.id && m.content.startsWith('AFK_PROFILE:'));
-    for (const m of old.values()) {
-      try { await m.delete(); } catch (e) {}
+    const existing = messages.find(m =>
+      m.author.id === discord.user.id &&
+      (m.content === 'AFK_PROFILE' || m.content.startsWith('AFK_PROFILE'))
+    );
+    if (existing) {
+      await existing.edit({
+        content: 'AFK_PROFILE',
+        files: [{ attachment: tmp, name: 'afk-profiles.json' }]
+      });
+      console.log('Updated profiles in Discord storage channel');
+    } else {
+      await ch.send({ content: 'AFK_PROFILE', files: [{ attachment: tmp, name: 'afk-profiles.json' }] });
+      console.log('Saved profiles to Discord storage channel');
     }
-    await ch.send(content);
-    console.log('Saved profiles to Discord storage channel');
+    try { fs.unlinkSync(tmp); } catch (e) {}
   } catch (e) {
     console.error('Save profiles failed:', e.message);
   }
