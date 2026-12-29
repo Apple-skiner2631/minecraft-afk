@@ -97,11 +97,7 @@ function startLoop() {
     if (!bot || !bot.entity || !isConnected) return;
     safeControl('sneak', sneakOn);
     if (lockLook && bot.entity) {
-      try {
-        bot.entity.yaw = lockYaw;
-        bot.entity.pitch = lockPitch;
-        bot.look(lockYaw, lockPitch, true);
-      } catch (e) {}
+      try { bot.look(lockYaw, lockPitch, true); } catch (e) {}
     }
 
     function doAttack() {
@@ -126,7 +122,7 @@ function startLoop() {
       if (leftClickCounter >= 12) {
         leftClickCounter = 0;
         doAttack();
-        if (lockLook) { try { bot.look(lockYaw, lockPitch, true); } catch (e) {} }
+        forceLook();
       }
     }
 
@@ -137,39 +133,7 @@ function startLoop() {
 
     function forceLook() {
       if (!lockLook || !bot || !bot.entity) return;
-      try {
-        bot.entity.yaw = lockYaw;
-        bot.entity.pitch = lockPitch;
-        bot.look(lockYaw, lockPitch, true);
-      } catch (e) {}
-    }
-
-    function faceFromLook() {
-      const yaw = lockLook ? lockYaw : bot.entity.yaw;
-      const pitch = lockLook ? lockPitch : bot.entity.pitch;
-      const absPitch = Math.abs(pitch);
-      if (absPitch > 1.0) return pitch > 0 ? 0 : 1;
-      const f = ((Math.floor(yaw * 2 / Math.PI + 0.5) % 4) + 4) % 4;
-      return [2, 5, 3, 4][f];
-    }
-
-    function rightClickNoLook(block) {
-      try {
-        const loc = block.position;
-        const dir = faceFromLook();
-        bot._client.write('use_item_on', {
-          hand: 0,
-          location: loc,
-          direction: dir,
-          cursorPos: { x: 0.5, y: 0.5, z: 0.5 },
-          insideBlock: false,
-          sequence: 0
-        });
-        bot.swingArm('right');
-        return true;
-      } catch (e) {
-        return false;
-      }
+      try { bot.look(lockYaw, lockPitch, true); } catch (e) {}
     }
 
     async function doRightClick() {
@@ -178,9 +142,7 @@ function startLoop() {
         const block = bot.blockAtCursor(4.5);
         if (block && block.name !== 'air') {
           if (lockLook) {
-            if (!rightClickNoLook(block)) {
-              try { bot.activateItem(false); } catch (e) {}
-            }
+            try { bot.activateItem(false); } catch (e) {}
           } else {
             try {
               await bot.activateBlock(block);
@@ -206,7 +168,7 @@ function startLoop() {
             }
           }
         } else {
-          bot.activateItem(false);
+          try { bot.activateItem(false); } catch (e) {}
         }
       } catch (e) {
         try { bot.activateItem(false); } catch (e4) {}
