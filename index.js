@@ -34,6 +34,9 @@ let rightHoldOn = false;
 let blockContainers = true;
 let leftClickCounter = 0;
 let rightClickCounter = 0;
+let lockLook = false;
+let lockYaw = 0;
+let lockPitch = 0;
 
 if (!fs.existsSync(PROFILES_FOLDER)) fs.mkdirSync(PROFILES_FOLDER, { recursive: true });
 
@@ -89,17 +92,22 @@ function startLoop() {
   actionTimer = setInterval(() => {
     if (!bot || !bot.entity || !isConnected) return;
     safeControl('sneak', sneakOn);
+    if (lockLook) {
+      try { bot.look(lockYaw, lockPitch, true); } catch (e) {}
+    }
 
     if (leftClickOn) {
       leftClickCounter++;
-      if (leftClickCounter >= 12) {
+      if (leftClickCounter >= 13) {
         leftClickCounter = 0;
         try {
-          bot.swingArm('right');
           const entity = bot.entityAtCursor(3.5);
-          if (entity && entity.type !== 'object') {
+          if (entity && entity.position) {
+            safeControl('sprint', true);
             bot.attack(entity, true);
+            setTimeout(() => safeControl('sprint', false), 40);
           } else {
+            bot.swingArm('right');
             const block = bot.blockAtCursor(4);
             if (block && block.name !== 'air') {
               bot.dig(block, true).catch(() => {});
@@ -290,6 +298,7 @@ function getInv() {
     rightClick: rightClickOn,
     rightHold: rightHoldOn,
     blockContainers,
+    lockLook,
     pos
   };
 }
@@ -354,8 +363,9 @@ discord.on('interactionCreate', async (interaction) => {
       const yaw = interaction.options.getNumber('yaw') * Math.PI / 180;
       const pitch = interaction.options.getNumber('pitch') * Math.PI / 180;
       if (bot && isConnected) {
+        lockYaw = yaw; lockPitch = pitch; lockLook = true;
         bot.look(yaw, pitch, true);
-        await interaction.reply({ content: '已轉向', flags: 64 });
+        await interaction.reply({ content: '已轉向並鎖定視角', flags: 64 });
       } else await interaction.reply({ content: '未連線', flags: 64 });
     } else if (cmd === 'chat') {
       const msg = interaction.options.getString('message');
@@ -497,7 +507,15 @@ app.post('/api/action', requireAuth, async (req, res) => {
     else if (type === 'lookat') {
       const yaw = (value?.yaw || 0) * Math.PI / 180;
       const pitch = (value?.pitch || 0) * Math.PI / 180;
+      lockYaw = yaw; lockPitch = pitch; lockLook = true;
       bot.look(yaw, pitch, true);
+    }
+    else if (type === 'lockLook') {
+      lockLook = !!value;
+      if (lockLook && bot.entity) {
+        lockYaw = bot.entity.yaw;
+        lockPitch = bot.entity.pitch;
+      }
     }
     else if (type === 'dropAll') {
       for (let i = 0; i < 46; i++) {
@@ -547,43 +565,38 @@ app.get('/inventory', requireAuth, (req, res) => {
 <title>Inventory</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
-body{min-height:100vh;background:#1a1a2e;font-family:system-ui,sans-serif;color:#ddd;padding:12px}
-.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px}
+body{min-height:100vh;background:#121a28;font-family:system-ui,sans-serif;color:#d8e6ff;padding:12px}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
 .top h1{font-size:16px;color:#7ec8ff}
-.info{font-size:12px;color:#9ab}
+.info{font-size:12px;color:#9bb}
 a{color:#7ec8ff;font-size:12px;text-decoration:none}
-.panel{background:#16213e;border:1px solid #2a3a5c;border-radius:10px;padding:10px;margin-bottom:10px}
+.panel{background:#17233a;border:1px solid #2a3f63;border-radius:10px;padding:10px;margin-bottom:12px}
 .row{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
 .btn{padding:6px 11px;border-radius:6px;border:1px solid #3a5080;background:#1e2d4a;color:#cde;cursor:pointer;font-size:12px}
 .btn:hover{background:#2a4060}
 .btn.on{background:#1a5c35;border-color:#3d9a5f;color:#b8f0c8}
 .btn.red{background:#5c1a1a;border-color:#a33}
 .btn.blue{background:#1a3a6c;border-color:#4a7ad0}
-.chat{display:flex;gap:6px}.chat input{flex:1;padding:7px 10px;border-radius:6px;border:1px solid #3a5080;background:#0f1a30;color:#dde;font-size:13px;outline:none}
-.chat button{padding:7px 12px;border-radius:6px;border:none;background:#5865F2;color:#fff;cursor:pointer;font-size:12px}
+.chat{display:flex;gap:6px}
+.chat input{flex:1;padding:7px 10px;border-radius:6px;border:1px solid #3a5080;background:#0f1a30;color:#dde;font-size:13px;outline:none}
+.chat button{padding:7px 12px;border-radius:6px;border:none;background:#5865F2;color:#fff;cursor:pointer}
 .join-row input{width:130px;padding:5px 8px;border-radius:6px;border:1px solid #3a5080;background:#0f1a30;color:#dde;font-size:12px}
-.mc{width:max-content;margin:12px auto;background:#c6c6c6;border:3px solid #555;border-radius:2px;padding:10px 12px 12px;box-shadow:inset 2px 2px 0 #fff, inset -2px -2px 0 #555, 4px 4px 0 rgba(0,0,0,.35);image-rendering:pixelated;user-select:none}
-.mc-title{font-size:13px;color:#404040;margin-bottom:6px;font-family:monospace}
-.mc-top{display:flex;gap:10px;margin-bottom:10px;align-items:flex-start}
-.armor{display:flex;flex-direction:column;gap:2px}
-.craft-wrap{display:flex;align-items:center;gap:6px;margin-left:8px}
-.craft{display:grid;grid-template-columns:repeat(2,40px);gap:2px}
-.result{width:40px;height:40px}
-.offhand-wrap{margin-left:auto;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:10px;color:#555}
-.grid{display:grid;gap:2px}
-.grid.main{grid-template-columns:repeat(9,40px);margin:6px 0}
-.grid.hot{grid-template-columns:repeat(9,40px)}
-.slot{width:40px;height:40px;background:#8b8b8b;border:2px solid;border-color:#373737 #fff #fff #373737;position:relative;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:9px;color:#111;text-align:center;line-height:1.05;overflow:hidden;word-break:break-all;padding:1px}
-.slot:hover{outline:1px solid #fff}
-.slot.active{outline:2px solid #ff0}
-.slot .cnt{position:absolute;right:2px;bottom:1px;font-size:11px;font-weight:700;color:#fff;text-shadow:1px 1px 0 #000, -1px -1px 0 #000}
-.slot.drag-over{outline:2px solid #4af;background:#9ab}
-.slot.dragging{opacity:.45}
-.status{text-align:center;font-size:12px;color:#8ab;margin-top:8px}
-#ctx{display:none;position:fixed;z-index:99;background:#2b2b2b;border:1px solid #666;border-radius:6px;min-width:140px;box-shadow:0 6px 20px rgba(0,0,0,.5);padding:4px 0}
-#ctx div{padding:8px 14px;font-size:13px;cursor:pointer;color:#eee}
-#ctx div:hover{background:#444}
-.cursor-item{position:fixed;pointer-events:none;z-index:100;width:36px;height:36px;background:rgba(139,139,139,.9);border:1px solid #333;font-size:9px;display:flex;align-items:center;justify-content:center;text-align:center;color:#111}
+.wrap{max-width:520px;margin:0 auto}
+.sec{margin-bottom:10px}
+.sec h3{font-size:11px;color:#7a9cc0;margin-bottom:4px;letter-spacing:.3px}
+.grid{display:grid;gap:3px}
+.g9{grid-template-columns:repeat(9,48px);justify-content:center}
+.g5{grid-template-columns:repeat(5,48px);justify-content:center}
+.g4{grid-template-columns:repeat(4,48px);justify-content:center}
+.slot{width:48px;height:48px;background:#2a3a55;border:2px solid #4a6080;border-radius:4px;position:relative;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:9px;text-align:center;line-height:1.1;color:#e8f0ff;overflow:hidden;word-break:break-all;padding:2px}
+.slot:hover{border-color:#8cf;background:#334866}
+.slot.active{border-color:#4caf70;box-shadow:0 0 0 1px #4caf70}
+.slot.drag-over{border-color:#4af;background:#3a5577}
+.slot .cnt{position:absolute;right:3px;bottom:1px;font-size:11px;font-weight:700;color:#fff;text-shadow:0 0 2px #000}
+.status{text-align:center;font-size:12px;color:#7a9cc0;margin-top:10px}
+#ctx{display:none;position:fixed;z-index:99;background:#1b2436;border:1px solid #4a6080;border-radius:8px;min-width:150px;box-shadow:0 8px 24px rgba(0,0,0,.45);padding:4px 0}
+#ctx div{padding:9px 14px;font-size:13px;cursor:pointer;color:#e0eaff}
+#ctx div:hover{background:#2a3a55}
 </style></head><body>
 <div class="top">
   <h1>Inventory Control</h1>
@@ -598,6 +611,7 @@ a{color:#7ec8ff;font-size:12px;text-decoration:none}
     <button class="btn" id="btnRight" onclick="tog('rightclick')">RightClick OFF</button>
     <button class="btn" id="btnHold" onclick="tog('righthold')">RightHold OFF</button>
     <button class="btn" id="btnBlock" onclick="tog('blockContainers')">BlockCont ON</button>
+    <button class="btn" id="btnLock" onclick="tog('lockLook')">LockLook OFF</button>
     <button class="btn" onclick="act('rightonce')">Use Once</button>
     <button class="btn red" onclick="act('dropAll')">Drop All</button>
     <button class="btn" onclick="refresh()">Refresh</button>
@@ -611,42 +625,29 @@ a{color:#7ec8ff;font-size:12px;text-decoration:none}
     <button onclick="sendChat()">Send</button>
   </div>
 </div>
-
-<div class="mc">
-  <div class="mc-title">Inventory</div>
-  <div class="mc-top">
-    <div class="armor" id="armor"></div>
-    <div class="craft-wrap">
-      <div class="craft" id="craft"></div>
-      <div style="font-size:18px;color:#555">→</div>
-      <div class="slot result" id="craftResult"></div>
-    </div>
-    <div class="offhand-wrap"><div class="slot" id="offhand"></div>off</div>
-  </div>
-  <div class="grid main" id="main"></div>
-  <div class="grid hot" id="hot"></div>
+<div class="wrap">
+  <div class="sec"><h3>裝備 Armor（頭 / 胸 / 腿 / 鞋 / 副手）</h3><div class="grid g5" id="armor"></div></div>
+  <div class="sec"><h3>主背包 Inventory</h3><div class="grid g9" id="main"></div></div>
+  <div class="sec"><h3>熱鍵欄 Hotbar（點選切換主手）</h3><div class="grid g9" id="hot"></div></div>
 </div>
 <div class="status" id="status">Loading...</div>
 <div id="ctx"></div>
-<div class="cursor-item" id="cursorItem" style="display:none"></div>
-
 <script>
 let inv={};
 let dragFrom=null;
 let ctxSlot=null;
-const cursorEl=document.getElementById('cursorItem');
 const ctxEl=document.getElementById('ctx');
-
-document.addEventListener('mousemove',e=>{
-  if(cursorEl.style.display==='block'){
-    cursorEl.style.left=(e.clientX+12)+'px';
-    cursorEl.style.top=(e.clientY+12)+'px';
-  }
-});
 document.addEventListener('click',()=>{ctxEl.style.display='none'});
 
 async function refresh(){
-  try{const r=await fetch('/api/inventory');inv=await r.json();render()}catch(e){document.getElementById('status').textContent='Error'}
+  try{
+    const r=await fetch('/api/inventory');
+    if(!r.ok) throw new Error('http');
+    inv=await r.json();
+    render();
+  }catch(e){
+    document.getElementById('status').textContent='Error loading inventory';
+  }
 }
 function render(){
   document.getElementById('userInfo').textContent=(inv.username||'-')+(inv.connected?' ●':' ○');
@@ -658,118 +659,100 @@ function render(){
   setBtn('btnRight','RightClick',inv.rightClick);
   setBtn('btnHold','RightHold',inv.rightHold);
   setBtn('btnBlock','BlockCont',inv.blockContainers);
-  const armor=document.getElementById('armor');
-  const craft=document.getElementById('craft');
-  const main=document.getElementById('main');
-  const hot=document.getElementById('hot');
-  armor.innerHTML='';craft.innerHTML='';main.innerHTML='';hot.innerHTML='';
-  [5,6,7,8].forEach(i=>armor.appendChild(mk(i)));
-  [1,2,3,4].forEach(i=>craft.appendChild(mk(i)));
-  const cr=document.getElementById('craftResult');
-  cr.replaceWith(mk(0,'craftResult'));
-  const oh=document.getElementById('offhand');
-  const oh2=mk(45);
-  oh2.id='offhand';
-  oh.replaceWith(oh2);
-  for(let i=9;i<36;i++) main.appendChild(mk(i));
-  for(let i=36;i<45;i++) hot.appendChild(mk(i,true));
+  setBtn('btnLock','LockLook',inv.lockLook);
+  fill('armor',[5,6,7,8,45]);
+  const mainSlots=[]; for(let i=9;i<36;i++) mainSlots.push(i); fill('main',mainSlots);
+  const hotSlots=[]; for(let i=36;i<45;i++) hotSlots.push(i); fill('hot',hotSlots,true);
 }
-function setBtn(id,lab,on){const el=document.getElementById(id);el.textContent=lab+' '+(on?'ON':'OFF');el.className='btn'+(on?' on':'')}
-function itemText(it){
-  if(!it) return '';
-  const n=it.name.replace('minecraft:','');
-  return n+(it.count>1?'<div class="cnt">'+it.count+'</div>':'');
+function setBtn(id,lab,on){
+  const el=document.getElementById(id);
+  if(!el) return;
+  el.textContent=lab+' '+(on?'ON':'OFF');
+  el.className='btn'+(on?' on':'');
 }
-function mk(i,isHot){
-  const d=document.createElement('div');
-  d.className='slot'+(isHot===true&&inv.quickBarSlot===i-36?' active':'');
-  d.dataset.slot=i;
-  const it=inv.slots&&inv.slots[i];
-  d.innerHTML=itemText(it);
-  d.draggable=!!it;
-  d.ondragstart=e=>{
-    if(!it){e.preventDefault();return}
-    dragFrom=i;
-    d.classList.add('dragging');
-    e.dataTransfer.effectAllowed='move';
-    cursorEl.innerHTML=itemText(it);
-    cursorEl.style.display='block';
-  };
-  d.ondragend=()=>{d.classList.remove('dragging');cursorEl.style.display='none';dragFrom=null};
-  d.ondragover=e=>{e.preventDefault();d.classList.add('drag-over')};
-  d.ondragleave=()=>d.classList.remove('drag-over');
-  d.ondrop=async e=>{
-    e.preventDefault();d.classList.remove('drag-over');cursorEl.style.display='none';
-    if(dragFrom===null||dragFrom===i) return;
-    await swapSlots(dragFrom,i);
-    dragFrom=null;
-  };
-  d.onclick=async e=>{
-    if(isHot===true){await act('setHotbar',i-36);return}
-  };
-  d.oncontextmenu=e=>{
-    e.preventDefault();
-    ctxSlot=i;
-    ctxEl.innerHTML='';
-    const items=[
-      {t:'丟出 1 個',a:'dropOne'},
-      {t:'丟出整組',a:'dropStack'},
-      {t:'左鍵點擊',a:'clickLeft'},
-      {t:'右鍵分半',a:'clickRight'}
-    ];
-    items.forEach(x=>{
-      const el=document.createElement('div');
-      el.textContent=x.t;
-      el.onclick=ev=>{ev.stopPropagation();ctxEl.style.display='none';doCtx(x.a)};
-      ctxEl.appendChild(el);
-    });
-    ctxEl.style.display='block';
-    ctxEl.style.left=e.clientX+'px';
-    ctxEl.style.top=e.clientY+'px';
-  };
-  return d;
-}
-async function swapSlots(a,b){
-  await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'swap',slot:a,value:b})});
-  setTimeout(refresh,200);
+function fill(id, slots, isHot){
+  const box=document.getElementById(id);
+  box.innerHTML='';
+  slots.forEach(i=>{
+    const d=document.createElement('div');
+    d.className='slot'+(isHot&&inv.quickBarSlot===i-36?' active':'');
+    d.dataset.slot=i;
+    const it=inv.slots&&inv.slots[i];
+    if(it){
+      d.innerHTML=it.name.replace('minecraft:','')+(it.count>1?'<div class="cnt">'+it.count+'</div>':'');
+      d.draggable=true;
+    }
+    d.ondragstart=e=>{ if(!it){e.preventDefault();return;} dragFrom=i; e.dataTransfer.effectAllowed='move'; };
+    d.ondragend=()=>{dragFrom=null};
+    d.ondragover=e=>{e.preventDefault();d.classList.add('drag-over')};
+    d.ondragleave=()=>d.classList.remove('drag-over');
+    d.ondrop=async e=>{
+      e.preventDefault(); d.classList.remove('drag-over');
+      if(dragFrom===null||dragFrom===i) return;
+      try{
+        await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'swap',slot:dragFrom,value:i})});
+      }catch(err){}
+      dragFrom=null;
+      setTimeout(refresh,250);
+    };
+    d.onclick=async ()=>{
+      if(isHot){
+        try{await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'setHotbar',slot:i-36})});}catch(e){}
+        setTimeout(refresh,200);
+      }
+    };
+    d.oncontextmenu=e=>{
+      e.preventDefault();
+      ctxSlot=i;
+      ctxEl.innerHTML='';
+      [['丟出 1 個','dropOne'],['丟出整組','dropStack'],['左鍵點擊','clickLeft'],['右鍵分半','clickRight']].forEach(([t,a])=>{
+        const el=document.createElement('div');
+        el.textContent=t;
+        el.onclick=ev=>{ev.stopPropagation();ctxEl.style.display='none';doCtx(a)};
+        ctxEl.appendChild(el);
+      });
+      ctxEl.style.display='block';
+      ctxEl.style.left=Math.min(e.clientX, window.innerWidth-160)+'px';
+      ctxEl.style.top=Math.min(e.clientY, window.innerHeight-160)+'px';
+    };
+    box.appendChild(d);
+  });
 }
 async function doCtx(a){
   if(ctxSlot===null) return;
-  if(a==='dropOne') await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'dropOne',slot:ctxSlot})});
-  if(a==='dropStack') await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'dropStack',slot:ctxSlot})});
-  if(a==='clickLeft') await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'click',slot:ctxSlot,value:'left'})});
-  if(a==='clickRight') await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'click',slot:ctxSlot,value:'right'})});
-  setTimeout(refresh,200);
+  const map={dropOne:{type:'dropOne',slot:ctxSlot},dropStack:{type:'dropStack',slot:ctxSlot},clickLeft:{type:'click',slot:ctxSlot,value:'left'},clickRight:{type:'click',slot:ctxSlot,value:'right'}};
+  try{await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(map[a])});}catch(e){}
+  setTimeout(refresh,250);
 }
 async function act(type,slot){
-  await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type,slot})});
+  try{await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type,slot})});}catch(e){}
   setTimeout(refresh,250);
 }
 async function tog(type){
-  const map={sneak:'sneak',leftclick:'leftClick',rightclick:'rightClick',righthold:'rightHold',blockContainers:'blockContainers'};
+  const map={sneak:'sneak',leftclick:'leftClick',rightclick:'rightClick',righthold:'rightHold',blockContainers:'blockContainers',lockLook:'lockLook'};
   const val=!inv[map[type]||type];
-  await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type,value:val})});
+  try{await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type,value:val})});}catch(e){}
   setTimeout(refresh,150);
 }
 async function doJoin(){
   const ip=document.getElementById('joinIp').value.trim()||undefined;
   const port=parseInt(document.getElementById('joinPort').value)||25565;
-  await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'join',value:{ip,port}})});
+  try{await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'join',value:{ip,port}})});}catch(e){}
   setTimeout(refresh,1000);
 }
 async function doLeave(){
-  await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'leave'})});
+  try{await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'leave'})});}catch(e){}
   setTimeout(refresh,500);
 }
 async function sendChat(){
   const el=document.getElementById('chatInput');
   const msg=el.value.trim();
   if(!msg)return;
-  await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'chat',value:msg})});
+  try{await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'chat',value:msg})});}catch(e){}
   el.value='';
 }
 refresh();
-setInterval(refresh,2500);
+setInterval(refresh,3000);
 </script></body></html>`);
 });
 
