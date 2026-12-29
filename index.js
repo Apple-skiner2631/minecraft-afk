@@ -41,19 +41,24 @@ const discord = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBi
 
 const commands = [
   new SlashCommandBuilder().setName('join').setDescription('連線伺服器')
-    .addStringOption(o => o.setName('ip').setDescription('IP').setRequired(false))
-    .addIntegerOption(o => o.setName('port').setDescription('Port').setRequired(false)),
+    .addStringOption(o => o.setName('ip').setDescription('伺服器 IP').setRequired(false))
+    .addIntegerOption(o => o.setName('port').setDescription('埠號').setRequired(false)),
   new SlashCommandBuilder().setName('leave').setDescription('斷線'),
-  new SlashCommandBuilder().setName('status').setDescription('狀態'),
-  new SlashCommandBuilder().setName('sneak').setDescription('蹲下').addBooleanOption(o => o.setName('enable').setRequired(true)),
-  new SlashCommandBuilder().setName('leftclick').setDescription('左鍵連點 12gt').addBooleanOption(o => o.setName('enable').setRequired(true)),
-  new SlashCommandBuilder().setName('rightclick').setDescription('右鍵連點 6gt').addBooleanOption(o => o.setName('enable').setRequired(true)),
-  new SlashCommandBuilder().setName('righthold').setDescription('右鍵長按').addBooleanOption(o => o.setName('enable').setRequired(true)),
-  new SlashCommandBuilder().setName('rightonce').setDescription('右鍵一次'),
-  new SlashCommandBuilder().setName('lookat').setDescription('轉向')
-    .addNumberOption(o => o.setName('yaw').setRequired(true))
-    .addNumberOption(o => o.setName('pitch').setRequired(true)),
-  new SlashCommandBuilder().setName('chat').setDescription('說話').addStringOption(o => o.setName('message').setRequired(true)),
+  new SlashCommandBuilder().setName('status').setDescription('查看狀態'),
+  new SlashCommandBuilder().setName('sneak').setDescription('開關蹲下')
+    .addBooleanOption(o => o.setName('enable').setDescription('true=開 false=關').setRequired(true)),
+  new SlashCommandBuilder().setName('leftclick').setDescription('左鍵連點每12gt')
+    .addBooleanOption(o => o.setName('enable').setDescription('true=開 false=關').setRequired(true)),
+  new SlashCommandBuilder().setName('rightclick').setDescription('右鍵連點每6gt')
+    .addBooleanOption(o => o.setName('enable').setDescription('true=開 false=關').setRequired(true)),
+  new SlashCommandBuilder().setName('righthold').setDescription('右鍵長按')
+    .addBooleanOption(o => o.setName('enable').setDescription('true=開 false=關').setRequired(true)),
+  new SlashCommandBuilder().setName('rightonce').setDescription('右鍵點一次'),
+  new SlashCommandBuilder().setName('lookat').setDescription('設定視角')
+    .addNumberOption(o => o.setName('yaw').setDescription('偏航角 度').setRequired(true))
+    .addNumberOption(o => o.setName('pitch').setDescription('俯仰角 度').setRequired(true)),
+  new SlashCommandBuilder().setName('chat').setDescription('遊戲內說話')
+    .addStringOption(o => o.setName('message').setDescription('要說的內容').setRequired(true)),
 ].map(c => c.toJSON());
 
 async function registerCommands() {
