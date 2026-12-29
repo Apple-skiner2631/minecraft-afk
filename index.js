@@ -29,6 +29,7 @@ let isConnected = false;
 let actionTimer = null;
 let sneakOn = false;
 let leftClickOn = false;
+let leftHoldOn = false;
 let rightClickOn = false;
 let rightHoldOn = false;
 let blockContainers = true;
@@ -51,6 +52,8 @@ const commands = [
   new SlashCommandBuilder().setName('sneak').setDescription('開關蹲下')
     .addBooleanOption(o => o.setName('enable').setDescription('true=開 false=關').setRequired(true)),
   new SlashCommandBuilder().setName('leftclick').setDescription('左鍵連點每12gt')
+    .addBooleanOption(o => o.setName('enable').setDescription('true=開 false=關').setRequired(true)),
+  new SlashCommandBuilder().setName('lefthold').setDescription('左鍵長按(只打實體不挖方塊)')
     .addBooleanOption(o => o.setName('enable').setDescription('true=開 false=關').setRequired(true)),
   new SlashCommandBuilder().setName('rightclick').setDescription('右鍵連點每6gt')
     .addBooleanOption(o => o.setName('enable').setDescription('true=開 false=關').setRequired(true)),
@@ -83,7 +86,7 @@ function safeControl(name, state) {
 function stopActions() {
   if (actionTimer) { clearInterval(actionTimer); actionTimer = null; }
   safeControl('sneak', false);
-  sneakOn = leftClickOn = rightClickOn = rightHoldOn = false;
+  sneakOn = leftClickOn = leftHoldOn = rightClickOn = rightHoldOn = false;
   leftClickCounter = rightClickCounter = 0;
 }
 
@@ -96,25 +99,35 @@ function startLoop() {
       try { bot.look(lockYaw, lockPitch, true); } catch (e) {}
     }
 
+    function doAttack() {
+      try {
+        const entity = bot.entityAtCursor(3.5);
+        if (entity && entity.type === 'player') {
+          bot.swingArm('right');
+          return;
+        }
+        if (entity && entity.position) {
+          bot.attack(entity, true);
+          return;
+        }
+        bot.swingArm('right');
+      } catch (e) {
+        try { bot.swingArm('right'); } catch (e2) {}
+      }
+    }
+
     if (leftClickOn) {
       leftClickCounter++;
-      if (leftClickCounter >= 13) {
+      if (leftClickCounter >= 12) {
         leftClickCounter = 0;
-        try {
-          const entity = bot.entityAtCursor(3.5);
-          if (entity && entity.position) {
-            safeControl('sprint', true);
-            bot.attack(entity, true);
-            setTimeout(() => safeControl('sprint', false), 40);
-          } else {
-            bot.swingArm('right');
-            const block = bot.blockAtCursor(4);
-            if (block && block.name !== 'air') {
-              bot.dig(block, true).catch(() => {});
-            }
-          }
-        } catch (e) {}
+        doAttack();
+        if (lockLook) { try { bot.look(lockYaw, lockPitch, true); } catch (e) {} }
       }
+    }
+
+    if (leftHoldOn) {
+      doAttack();
+      if (lockLook) { try { bot.look(lockYaw, lockPitch, true); } catch (e) {} }
     }
 
     if (rightClickOn) {
@@ -124,29 +137,29 @@ function startLoop() {
         try {
           const block = bot.blockAtCursor(4);
           if (block && block.name !== 'air') {
-            bot.activateBlock(block).catch(() => { try { bot.activateItem(false); } catch (e2) {} });
+            bot._client.write('use_item', { hand: 0, sequence: 0 });
+            bot.activateItem(false);
           } else {
             bot.activateItem(false);
           }
-        } catch (e) {}
+        } catch (e) {
+          try { bot.activateItem(false); } catch (e2) {}
+        }
+        if (lockLook) { try { bot.look(lockYaw, lockPitch, true); } catch (e) {} }
       }
     }
 
     if (rightHoldOn) {
       try {
-        const block = bot.blockAtCursor(4);
-        if (block && block.name !== 'air') {
-          bot.activateBlock(block).catch(() => { try { bot.activateItem(false); } catch (e2) {} });
-        } else {
-          bot.activateItem(false);
-        }
+        bot.activateItem(false);
       } catch (e) {}
+      if (lockLook) { try { bot.look(lockYaw, lockPitch, true); } catch (e) {} }
     }
   }, 50);
 }
 
 function ensureLoop() {
-  if (sneakOn || leftClickOn || rightClickOn || rightHoldOn) startLoop();
+  if (sneakOn || leftClickOn || leftHoldOn || rightClickOn || rightHoldOn) startLoop();
   else {
     if (actionTimer) { clearInterval(actionTimer); actionTimer = null; }
     safeControl('sneak', false);
@@ -276,7 +289,7 @@ function createBot(host, port) {
 
 function getInv() {
   if (!bot || !bot.inventory) {
-    return { slots: [], quickBarSlot: 0, username: null, connected: false, sneak: false, leftClick: false, rightClick: false, rightHold: false, blockContainers, pos: null };
+    return { slots: [], quickBarSlot: 0, username: null, connected: false, sneak: false, leftClick: false, leftHold: false, rightClick: false, rightHold: false, blockContainers, pos: null };
   }
   const slots = [];
   for (let i = 0; i < 46; i++) {
@@ -295,6 +308,7 @@ function getInv() {
     connected: isConnected,
     sneak: sneakOn,
     leftClick: leftClickOn,
+    leftHold: leftHoldOn,
     rightClick: rightClickOn,
     rightHold: rightHoldOn,
     blockContainers,
@@ -342,9 +356,15 @@ discord.on('interactionCreate', async (interaction) => {
       await interaction.reply({ content: `蹲下 ${sneakOn ? '開' : '關'}`, flags: 64 });
     } else if (cmd === 'leftclick') {
       leftClickOn = interaction.options.getBoolean('enable');
+      if (leftClickOn) leftHoldOn = false;
       leftClickCounter = 0;
       ensureLoop();
       await interaction.reply({ content: `左鍵連點 ${leftClickOn ? '開' : '關'}`, flags: 64 });
+    } else if (cmd === 'lefthold') {
+      leftHoldOn = interaction.options.getBoolean('enable');
+      if (leftHoldOn) leftClickOn = false;
+      ensureLoop();
+      await interaction.reply({ content: `左鍵長按 ${leftHoldOn ? '開' : '關'}`, flags: 64 });
     } else if (cmd === 'rightclick') {
       rightClickOn = interaction.options.getBoolean('enable');
       rightClickCounter = 0;
@@ -492,12 +512,13 @@ app.post('/api/action', requireAuth, async (req, res) => {
       return res.json({ ok: true });
     }
     if (!bot || !isConnected) {
-      if (['sneak','leftclick','rightclick','righthold','blockContainers','setHotbar','click','dropAll','chat','rightonce','lookat'].includes(type)) {
+      if (['sneak','leftclick','lefthold','rightclick','righthold','blockContainers','setHotbar','click','dropAll','chat','rightonce','lookat','lockLook'].includes(type)) {
         return res.json({ ok: false, error: 'Not connected' });
       }
     }
     if (type === 'sneak') { sneakOn = !!value; safeControl('sneak', sneakOn); ensureLoop(); }
-    else if (type === 'leftclick') { leftClickOn = !!value; leftClickCounter = 0; ensureLoop(); }
+    else if (type === 'leftclick') { leftClickOn = !!value; if (value) leftHoldOn = false; leftClickCounter = 0; ensureLoop(); }
+    else if (type === 'lefthold') { leftHoldOn = !!value; if (value) leftClickOn = false; ensureLoop(); }
     else if (type === 'rightclick') { rightClickOn = !!value; rightClickCounter = 0; ensureLoop(); }
     else if (type === 'righthold') { rightHoldOn = !!value; ensureLoop(); }
     else if (type === 'blockContainers') { blockContainers = !!value; }
@@ -608,6 +629,7 @@ a{color:#7ec8ff;font-size:12px;text-decoration:none}
     <button class="btn red" onclick="doLeave()">Leave</button>
     <button class="btn" id="btnSneak" onclick="tog('sneak')">Sneak OFF</button>
     <button class="btn" id="btnLeft" onclick="tog('leftclick')">LeftClick OFF</button>
+    <button class="btn" id="btnLeftHold" onclick="tog('lefthold')">LeftHold OFF</button>
     <button class="btn" id="btnRight" onclick="tog('rightclick')">RightClick OFF</button>
     <button class="btn" id="btnHold" onclick="tog('righthold')">RightHold OFF</button>
     <button class="btn" id="btnBlock" onclick="tog('blockContainers')">BlockCont ON</button>
@@ -656,6 +678,7 @@ function render(){
   document.getElementById('status').textContent=st;
   setBtn('btnSneak','Sneak',inv.sneak);
   setBtn('btnLeft','LeftClick',inv.leftClick);
+  setBtn('btnLeftHold','LeftHold',inv.leftHold);
   setBtn('btnRight','RightClick',inv.rightClick);
   setBtn('btnHold','RightHold',inv.rightHold);
   setBtn('btnBlock','BlockCont',inv.blockContainers);
@@ -729,7 +752,7 @@ async function act(type,slot){
   setTimeout(refresh,250);
 }
 async function tog(type){
-  const map={sneak:'sneak',leftclick:'leftClick',rightclick:'rightClick',righthold:'rightHold',blockContainers:'blockContainers',lockLook:'lockLook'};
+  const map={sneak:'sneak',leftclick:'leftClick',lefthold:'leftHold',rightclick:'rightClick',righthold:'rightHold',blockContainers:'blockContainers',lockLook:'lockLook'};
   const val=!inv[map[type]||type];
   try{await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type,value:val})});}catch(e){}
   setTimeout(refresh,150);
