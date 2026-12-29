@@ -135,16 +135,8 @@ function startLoop() {
       if (rightClickCounter >= 6) {
         rightClickCounter = 0;
         try {
-          const block = bot.blockAtCursor(4);
-          if (block && block.name !== 'air') {
-            bot._client.write('use_item', { hand: 0, sequence: 0 });
-            bot.activateItem(false);
-          } else {
-            bot.activateItem(false);
-          }
-        } catch (e) {
-          try { bot.activateItem(false); } catch (e2) {}
-        }
+          bot.activateItem(false);
+        } catch (e) {}
         if (lockLook) { try { bot.look(lockYaw, lockPitch, true); } catch (e) {} }
       }
     }
