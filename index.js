@@ -8,6 +8,23 @@ const session = require('express-session');
 const fetch = require('node-fetch');
 const Vec3 = require('vec3');
 
+function fromNotchianYaw(deg) {
+  return Math.PI - (Number(deg) * Math.PI / 180);
+}
+function fromNotchianPitch(deg) {
+  return -(Number(deg) * Math.PI / 180);
+}
+function toNotchianYaw(rad) {
+  let d = (Math.PI - rad) * 180 / Math.PI;
+  d = ((d % 360) + 360) % 360;
+  if (d > 180) d -= 360;
+  return Math.round(d * 10) / 10;
+}
+function toNotchianPitch(rad) {
+  return Math.round((-(rad) * 180 / Math.PI) * 10) / 10;
+}
+
+
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN;
 const DISCORD_CLIENT_ID = process.env.DISCORD_CLIENT_ID;
 const DISCORD_CLIENT_SECRET = process.env.DISCORD_CLIENT_SECRET;
@@ -144,7 +161,8 @@ function startLoop() {
           bot.swingArm('right');
           return;
         }
-        if (entity && entity.position) {
+        if (entity && entity.pos,
+    lookition) {
           bot.attack(entity, true);
           return;
         }
@@ -437,9 +455,11 @@ function getInv() {
     slots.push(it ? { slot: i, name: it.name, count: it.count, displayName: it.displayName || it.name } : null);
   }
   let pos = null;
+  let look = null;
   if (bot.entity) {
     const p = bot.entity.position;
     pos = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) };
+    look = { yaw: toNotchianYaw(bot.entity.yaw), pitch: toNotchianPitch(bot.entity.pitch) };
   }
   return {
     slots,
@@ -456,7 +476,8 @@ function getInv() {
     moveDir,
     autoRefill,
     toolProtect,
-    pos
+    pos,
+    look
   };
 }
 
@@ -523,12 +544,15 @@ discord.on('interactionCreate', async (interaction) => {
         await interaction.reply({ content: '右鍵一次', flags: 64 });
       } else await interaction.reply({ content: '未連線', flags: 64 });
     } else if (cmd === 'lookat') {
-      const yaw = interaction.options.getNumber('yaw') * Math.PI / 180;
-      const pitch = interaction.options.getNumber('pitch') * Math.PI / 180;
+      const yaw = fromNotchianYaw(interaction.options.getNumber('yaw'));
+      const pitch = fromNotchianPitch(interaction.options.getNumber('pitch'));
       if (bot && isConnected) {
         lockYaw = yaw; lockPitch = pitch; lockLook = true;
         bot.look(yaw, pitch, true);
-        await interaction.reply({ content: '已轉向並鎖定視角', flags: 64 });
+        await interaction.reply({
+          content: `已轉向並鎖定視角 (F3: yaw=${toNotchianYaw(yaw)} pitch=${toNotchianPitch(pitch)})`,
+          flags: 64
+        });
       } else await interaction.reply({ content: '未連線', flags: 64 });
     } else if (cmd === 'north' || cmd === 'south' || cmd === 'east' || cmd === 'west' || cmd === 'forward' || cmd === 'back') {
       moveDir = cmd;
@@ -683,8 +707,8 @@ app.post('/api/action', requireAuth, async (req, res) => {
     else if (type === 'rightonce') { try { bot.activateItem(false); } catch (e) {} }
     else if (type === 'chat') { if (value) bot.chat(String(value)); }
     else if (type === 'lookat') {
-      const yaw = (value?.yaw || 0) * Math.PI / 180;
-      const pitch = (value?.pitch || 0) * Math.PI / 180;
+      const yaw = fromNotchianYaw(value?.yaw || 0);
+      const pitch = fromNotchianPitch(value?.pitch || 0);
       lockYaw = yaw; lockPitch = pitch; lockLook = true;
       bot.look(yaw, pitch, true);
     }
@@ -847,6 +871,7 @@ function render(){
   document.getElementById('userInfo').textContent=(inv.username||'-')+(inv.connected?' ●':' ○');
   let st=inv.connected?'已連線':'未連線';
   if(inv.pos) st+=' | '+inv.pos.x+', '+inv.pos.y+', '+inv.pos.z;
+  if(inv.look) st+=' | 視角 '+inv.look.yaw+' / '+inv.look.pitch;
   document.getElementById('status').textContent=st;
   setBtn('btnSneak','蹲下',inv.sneak);
   setBtn('btnLeft','左鍵連點',inv.leftClick);
