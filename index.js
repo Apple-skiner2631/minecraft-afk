@@ -33,12 +33,15 @@ let leftClickOn = false;
 let leftHoldOn = false;
 let rightClickOn = false;
 let rightHoldOn = false;
-let blockContainers = true;
+let blockContainers = false;
 let leftClickCounter = 0;
 let rightClickCounter = 0;
 let lockLook = false;
 let lockYaw = 0;
 let lockPitch = 0;
+let moveDir = null;
+let autoRefill = true;
+let toolProtect = true;
 
 if (!fs.existsSync(PROFILES_FOLDER)) fs.mkdirSync(PROFILES_FOLDER, { recursive: true });
 
@@ -66,6 +69,17 @@ const commands = [
     .addNumberOption(o => o.setName('pitch').setDescription('俯仰角 度').setRequired(true)),
   new SlashCommandBuilder().setName('chat').setDescription('遊戲內說話')
     .addStringOption(o => o.setName('message').setDescription('要說的內容').setRequired(true)),
+  new SlashCommandBuilder().setName('north').setDescription('往北走'),
+  new SlashCommandBuilder().setName('south').setDescription('往南走'),
+  new SlashCommandBuilder().setName('east').setDescription('往東走'),
+  new SlashCommandBuilder().setName('west').setDescription('往西走'),
+  new SlashCommandBuilder().setName('forward').setDescription('往前走（目前面向）'),
+  new SlashCommandBuilder().setName('back').setDescription('往後走'),
+  new SlashCommandBuilder().setName('stop').setDescription('停止移動'),
+  new SlashCommandBuilder().setName('refill').setDescription('自動補貨開關')
+    .addBooleanOption(o => o.setName('enable').setDescription('true=開 false=關').setRequired(true)),
+  new SlashCommandBuilder().setName('toolprotect').setDescription('工具防爆開關')
+    .addBooleanOption(o => o.setName('enable').setDescription('true=開 false=關').setRequired(true)),
 ].map(c => c.toJSON());
 
 async function registerCommands() {
@@ -88,6 +102,8 @@ function stopActions() {
   if (actionTimer) { clearInterval(actionTimer); actionTimer = null; }
   safeControl('sneak', false);
   sneakOn = leftClickOn = leftHoldOn = rightClickOn = rightHoldOn = false;
+  moveDir = null;
+  safeControl('forward', false);
   leftClickCounter = rightClickCounter = 0;
 }
 
@@ -96,6 +112,30 @@ function startLoop() {
   actionTimer = setInterval(() => {
     if (!bot || !bot.entity || !isConnected) return;
     safeControl('sneak', sneakOn);
+    safeControl('forward', false);
+    safeControl('back', false);
+    safeControl('left', false);
+    safeControl('right', false);
+    if (moveDir === 'north') {
+      try { bot.look(Math.PI, lockLook ? lockPitch : (bot.entity.pitch || 0), true); } catch (e) {}
+      safeControl('forward', true);
+    } else if (moveDir === 'south') {
+      try { bot.look(0, lockLook ? lockPitch : (bot.entity.pitch || 0), true); } catch (e) {}
+      safeControl('forward', true);
+    } else if (moveDir === 'west') {
+      try { bot.look(Math.PI / 2, lockLook ? lockPitch : (bot.entity.pitch || 0), true); } catch (e) {}
+      safeControl('forward', true);
+    } else if (moveDir === 'east') {
+      try { bot.look(-Math.PI / 2, lockLook ? lockPitch : (bot.entity.pitch || 0), true); } catch (e) {}
+      safeControl('forward', true);
+    } else if (moveDir === 'forward') {
+      safeControl('forward', true);
+    } else if (moveDir === 'back') {
+      safeControl('back', true);
+    }
+    if (autoRefill || toolProtect) {
+      try { doRefillAndToolProtect(); } catch (e) {}
+    }
 
     function doAttack() {
       try {
@@ -130,26 +170,7 @@ function startLoop() {
       try {
         const block = bot.blockAtCursor(4.5);
         if (block && block.name !== 'air') {
-          const container = isContainerBlock(block);
-          if (container && blockContainers) {
-            try {
-              bot._client.write('entity_action', {
-                entityId: bot.entity.id,
-                actionId: 0,
-                jumpBoost: 0
-              });
-            } catch (e) {}
-            await activateBlockNoLook(block);
-            try {
-              bot._client.write('entity_action', {
-                entityId: bot.entity.id,
-                actionId: 1,
-                jumpBoost: 0
-              });
-            } catch (e) {}
-          } else {
-            await activateBlockNoLook(block);
-          }
+          await activateBlockNoLook(block);
         } else {
           try { bot.activateItem(false); } catch (e) {}
         }
@@ -173,7 +194,7 @@ function startLoop() {
 }
 
 function ensureLoop() {
-  if (sneakOn || leftClickOn || leftHoldOn || rightClickOn || rightHoldOn) startLoop();
+  if (sneakOn || leftClickOn || leftHoldOn || rightClickOn || rightHoldOn || moveDir || autoRefill || toolProtect) startLoop();
   else {
     if (actionTimer) { clearInterval(actionTimer); actionTimer = null; }
     safeControl('sneak', false);
@@ -248,14 +269,88 @@ async function saveProfilesToDiscord() {
 }
 
 
+
+let lastRefillCheck = 0;
+function doRefillAndToolProtect() {
+  if (!bot || !bot.inventory || !isConnected) return;
+  const now = Date.now();
+  if (now - lastRefillCheck < 400) return;
+  lastRefillCheck = now;
+  const held = bot.heldItem;
+  const slot = bot.quickBarSlot;
+
+  if (toolProtect && held) {
+    let left = null;
+    if (typeof held.durabilityUsed === 'number') {
+      const maxD = held.maxDurability || (held.stackSize === 1 ? null : null);
+      try {
+        const md = require('minecraft-data')(bot.version);
+        const def = md.itemsByName[held.name.replace('minecraft:', '')];
+        const maxDur = held.maxDurability || (def && def.maxDurability) || 0;
+        if (maxDur > 0) left = maxDur - held.durabilityUsed;
+      } catch (e) {
+        if (held.maxDurability) left = held.maxDurability - held.durabilityUsed;
+      }
+    }
+    if (left !== null && left <= 10) {
+      const name = held.name;
+      for (let i = 9; i < 45; i++) {
+        if (i === 36 + slot) continue;
+        const it = bot.inventory.slots[i];
+        if (!it || it.name !== name) continue;
+        let itLeft = 999;
+        if (typeof it.durabilityUsed === 'number') {
+          try {
+            const md = require('minecraft-data')(bot.version);
+            const def = md.itemsByName[it.name.replace('minecraft:', '')];
+            const maxDur = it.maxDurability || (def && def.maxDurability) || 0;
+            if (maxDur > 0) itLeft = maxDur - it.durabilityUsed;
+          } catch (e) {}
+        }
+        if (itLeft > 10) {
+          try { bot.equip(it, 'hand'); } catch (e) {}
+          return;
+        }
+      }
+    }
+  }
+
+  if (autoRefill) {
+    if (!held) {
+      for (let i = 9; i < 36; i++) {
+        const it = bot.inventory.slots[i];
+        if (it && it.count > 0) {
+          try { bot.equip(it, 'hand'); } catch (e) {}
+          return;
+        }
+      }
+      return;
+    }
+    if (held.count <= 8 && held.stackSize > 1) {
+      const name = held.name;
+      for (let i = 9; i < 36; i++) {
+        const it = bot.inventory.slots[i];
+        if (it && it.name === name && it.count > 0) {
+          try {
+            bot.equip(it, 'hand');
+          } catch (e) {}
+          return;
+        }
+      }
+    }
+  }
+}
+
 function patchBotLook(b) {
   if (!b || b._lookPatched) return;
   b._lookPatched = true;
   const origLook = b.look.bind(b);
   const origLookAt = b.lookAt ? b.lookAt.bind(b) : null;
   b.look = async function (yaw, pitch, force) {
-    if (lockLook) {
+    if (lockLook && !moveDir) {
       yaw = lockYaw;
+      pitch = lockPitch;
+    } else if (lockLook && moveDir) {
       pitch = lockPitch;
     }
     return origLook(yaw, pitch, force);
@@ -329,13 +424,7 @@ function createBot(host, port) {
     console.log('Connection ended');
   });
 
-  bot.on('windowOpen', (win) => {
-    if (blockContainers) {
-      setTimeout(() => {
-        try { if (bot && bot.currentWindow) bot.closeWindow(win); } catch (e) {}
-      }, 50);
-    }
-  });
+
 }
 
 function getInv() {
@@ -364,6 +453,9 @@ function getInv() {
     rightHold: rightHoldOn,
     blockContainers,
     lockLook,
+    moveDir,
+    autoRefill,
+    toolProtect,
     pos
   };
 }
@@ -438,6 +530,20 @@ discord.on('interactionCreate', async (interaction) => {
         bot.look(yaw, pitch, true);
         await interaction.reply({ content: '已轉向並鎖定視角', flags: 64 });
       } else await interaction.reply({ content: '未連線', flags: 64 });
+    } else if (cmd === 'north' || cmd === 'south' || cmd === 'east' || cmd === 'west' || cmd === 'forward' || cmd === 'back') {
+      moveDir = cmd;
+      ensureLoop();
+      await interaction.reply({ content: `移動: ${cmd}`, flags: 64 });
+    } else if (cmd === 'stop') {
+      moveDir = null;
+      safeControl('forward', false);
+      await interaction.reply({ content: '已停止移動', flags: 64 });
+    } else if (cmd === 'refill') {
+      autoRefill = interaction.options.getBoolean('enable');
+      await interaction.reply({ content: `自動補貨 ${autoRefill ? '開' : '關'}`, flags: 64 });
+    } else if (cmd === 'toolprotect') {
+      toolProtect = interaction.options.getBoolean('enable');
+      await interaction.reply({ content: `工具防爆 ${toolProtect ? '開' : '關'}`, flags: 64 });
     } else if (cmd === 'chat') {
       const msg = interaction.options.getString('message');
       if (bot && isConnected) {
@@ -589,6 +695,13 @@ app.post('/api/action', requireAuth, async (req, res) => {
         lockPitch = bot.entity.pitch;
       }
     }
+    else if (type === 'move') {
+      moveDir = value || null;
+      if (!moveDir) safeControl('forward', false);
+      ensureLoop();
+    }
+    else if (type === 'refill') { autoRefill = !!value; }
+    else if (type === 'toolprotect') { toolProtect = !!value; }
     else if (type === 'dropAll') {
       for (let i = 0; i < 46; i++) {
         const item = bot.inventory.slots[i];
@@ -683,8 +796,16 @@ a{color:#7ec8ff;font-size:12px;text-decoration:none}
     <button class="btn" id="btnLeftHold" onclick="tog('lefthold')">LeftHold OFF</button>
     <button class="btn" id="btnRight" onclick="tog('rightclick')">RightClick OFF</button>
     <button class="btn" id="btnHold" onclick="tog('righthold')">RightHold OFF</button>
-    <button class="btn" id="btnBlock" onclick="tog('blockContainers')">BlockCont ON</button>
     <button class="btn" id="btnLock" onclick="tog('lockLook')">LockLook OFF</button>
+    <button class="btn" id="btnRefill" onclick="tog('refill')">Refill ON</button>
+    <button class="btn" id="btnTool" onclick="tog('toolprotect')">ToolProtect ON</button>
+    <button class="btn" onclick="doMove('forward')">前</button>
+    <button class="btn" onclick="doMove('back')">後</button>
+    <button class="btn" onclick="doMove('north')">北</button>
+    <button class="btn" onclick="doMove('south')">南</button>
+    <button class="btn" onclick="doMove('east')">東</button>
+    <button class="btn" onclick="doMove('west')">西</button>
+    <button class="btn red" onclick="doMove(null)">停止</button>
     <button class="btn" onclick="act('rightonce')">Use Once</button>
     <button class="btn red" onclick="act('dropAll')">Drop All</button>
     <button class="btn" onclick="refresh()">Refresh</button>
@@ -732,8 +853,9 @@ function render(){
   setBtn('btnLeftHold','LeftHold',inv.leftHold);
   setBtn('btnRight','RightClick',inv.rightClick);
   setBtn('btnHold','RightHold',inv.rightHold);
-  setBtn('btnBlock','BlockCont',inv.blockContainers);
   setBtn('btnLock','LockLook',inv.lockLook);
+  setBtn('btnRefill','Refill',inv.autoRefill);
+  setBtn('btnTool','ToolProtect',inv.toolProtect);
   fill('armor',[5,6,7,8,45]);
   const mainSlots=[]; for(let i=9;i<36;i++) mainSlots.push(i); fill('main',mainSlots);
   const hotSlots=[]; for(let i=36;i<45;i++) hotSlots.push(i); fill('hot',hotSlots,true);
@@ -803,10 +925,14 @@ async function act(type,slot){
   setTimeout(refresh,250);
 }
 async function tog(type){
-  const map={sneak:'sneak',leftclick:'leftClick',lefthold:'leftHold',rightclick:'rightClick',righthold:'rightHold',blockContainers:'blockContainers',lockLook:'lockLook'};
+  const map={sneak:'sneak',leftclick:'leftClick',lefthold:'leftHold',rightclick:'rightClick',righthold:'rightHold',lockLook:'lockLook',refill:'autoRefill',toolprotect:'toolProtect'};
   const val=!inv[map[type]||type];
   try{await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type,value:val})});}catch(e){}
   setTimeout(refresh,150);
+}
+async function doMove(dir){
+  try{await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'move',value:dir})});}catch(e){}
+  setTimeout(refresh,200);
 }
 async function doJoin(){
   const ip=document.getElementById('joinIp').value.trim()||undefined;
