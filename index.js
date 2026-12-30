@@ -187,8 +187,16 @@ function startLoop() {
     async function doRightClick() {
       try {
         const block = bot.blockAtCursor(4.5);
+        const held = bot.heldItem;
         if (block && block.name !== 'air') {
-          await activateBlockNoLook(block);
+          if (isPlaceableItem(held)) {
+            const ok = await placeAgainstBlock(block);
+            if (!ok) {
+              try { bot.activateItem(false); } catch (e) {}
+            }
+          } else {
+            await activateBlockNoLook(block);
+          }
         } else {
           try { bot.activateItem(false); } catch (e) {}
         }
@@ -387,6 +395,32 @@ function isContainerBlock(block) {
   return /chest|trapped_chest|barrel|hopper|dropper|dispenser|furnace|smoker|blast_furnace|shulker|ender_chest|brewing|lectern|beacon|enchanting|anvil|crafting_table|loom|smithing|grindstone|stonecutter|cartography|crafter/.test(n);
 }
 
+function getLookFace(block) {
+  if (!bot || !bot.entity || !block) return new Vec3(0, 1, 0);
+  const eye = bot.entity.position.offset(0, bot.entity.eyeHeight || 1.62, 0);
+  const cx = block.position.x + 0.5;
+  const cy = block.position.y + 0.5;
+  const cz = block.position.z + 0.5;
+  const dx = eye.x - cx;
+  const dy = eye.y - cy;
+  const dz = eye.z - cz;
+  const ax = Math.abs(dx), ay = Math.abs(dy), az = Math.abs(dz);
+  if (ay >= ax && ay >= az) return new Vec3(0, dy > 0 ? 1 : -1, 0);
+  if (ax >= az) return new Vec3(dx > 0 ? 1 : -1, 0, 0);
+  return new Vec3(0, 0, dz > 0 ? 1 : -1);
+}
+
+function isPlaceableItem(item) {
+  if (!item) return false;
+  const n = (item.name || '').replace('minecraft:', '');
+  if (!n) return false;
+  try {
+    const md = require('minecraft-data')(bot.version);
+    if (md.blocksByName[n]) return true;
+  } catch (e) {}
+  return /sapling|torch|seed|_block$|dirt|cobble|stone|log|plank|wool|concrete|terracotta|glass|slab|stairs|fence|wall|carpet|button|lever|rail|flower|mushroom|kelp|bamboo|sugar_cane|cactus|obsidian|sand|gravel|netherrack|end_stone|deepslate|basalt|netherite|iron_block|gold_block|diamond_block|emerald|copper|amethyst|sculk|moss|leaves|azalea|propagule|fungus|roots|vine|lily|carpet|banner|sign|frame|candle|pot|head|skull/.test(n);
+}
+
 async function activateBlockNoLook(block) {
   if (!bot || !block) return;
   try {
@@ -394,6 +428,28 @@ async function activateBlockNoLook(block) {
   } catch (e) {
     try { bot.activateItem(false); } catch (e2) {}
   }
+}
+
+async function placeAgainstBlock(block) {
+  if (!bot || !block) return false;
+  const face = getLookFace(block);
+  try {
+    await bot.placeBlock(block, face);
+    return true;
+  } catch (e) {
+    const faces = [
+      new Vec3(0, 1, 0), new Vec3(0, -1, 0),
+      new Vec3(1, 0, 0), new Vec3(-1, 0, 0),
+      new Vec3(0, 0, 1), new Vec3(0, 0, -1)
+    ];
+    for (const f of faces) {
+      try {
+        await bot.placeBlock(block, f);
+        return true;
+      } catch (e2) {}
+    }
+  }
+  return false;
 }
 
 function createBot(host, port) {
