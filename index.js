@@ -96,9 +96,6 @@ function startLoop() {
   actionTimer = setInterval(() => {
     if (!bot || !bot.entity || !isConnected) return;
     safeControl('sneak', sneakOn);
-    if (lockLook && bot.entity) {
-      try { bot.look(lockYaw, lockPitch, true); } catch (e) {}
-    }
 
     function doAttack() {
       try {
@@ -122,50 +119,36 @@ function startLoop() {
       if (leftClickCounter >= 12) {
         leftClickCounter = 0;
         doAttack();
-        forceLook();
       }
     }
 
     if (leftHoldOn) {
       doAttack();
-      if (lockLook) { try { bot.look(lockYaw, lockPitch, true); } catch (e) {} }
-    }
-
-    function forceLook() {
-      if (!lockLook || !bot || !bot.entity) return;
-      try { bot.look(lockYaw, lockPitch, true); } catch (e) {}
     }
 
     async function doRightClick() {
-      forceLook();
       try {
         const block = bot.blockAtCursor(4.5);
         if (block && block.name !== 'air') {
-          if (lockLook) {
-            try { bot.activateItem(false); } catch (e) {}
-          } else {
+          const container = isContainerBlock(block);
+          if (container && blockContainers) {
             try {
-              await bot.activateBlock(block);
-            } catch (e1) {
-              try {
-                const faces = [
-                  new Vec3(0, 1, 0), new Vec3(0, -1, 0),
-                  new Vec3(1, 0, 0), new Vec3(-1, 0, 0),
-                  new Vec3(0, 0, 1), new Vec3(0, 0, -1)
-                ];
-                let placed = false;
-                for (const face of faces) {
-                  try {
-                    await bot.placeBlock(block, face);
-                    placed = true;
-                    break;
-                  } catch (e2) {}
-                }
-                if (!placed) bot.activateItem(false);
-              } catch (e3) {
-                bot.activateItem(false);
-              }
-            }
+              bot._client.write('entity_action', {
+                entityId: bot.entity.id,
+                actionId: 0,
+                jumpBoost: 0
+              });
+            } catch (e) {}
+            await activateBlockNoLook(block);
+            try {
+              bot._client.write('entity_action', {
+                entityId: bot.entity.id,
+                actionId: 1,
+                jumpBoost: 0
+              });
+            } catch (e) {}
+          } else {
+            await activateBlockNoLook(block);
           }
         } else {
           try { bot.activateItem(false); } catch (e) {}
@@ -173,7 +156,6 @@ function startLoop() {
       } catch (e) {
         try { bot.activateItem(false); } catch (e4) {}
       }
-      forceLook();
     }
 
     if (rightClickOn) {
@@ -265,6 +247,42 @@ async function saveProfilesToDiscord() {
   }
 }
 
+
+function patchBotLook(b) {
+  if (!b || b._lookPatched) return;
+  b._lookPatched = true;
+  const origLook = b.look.bind(b);
+  const origLookAt = b.lookAt ? b.lookAt.bind(b) : null;
+  b.look = async function (yaw, pitch, force) {
+    if (lockLook) {
+      yaw = lockYaw;
+      pitch = lockPitch;
+    }
+    return origLook(yaw, pitch, force);
+  };
+  if (origLookAt) {
+    b.lookAt = async function (point, force) {
+      if (lockLook) return;
+      return origLookAt(point, force);
+    };
+  }
+}
+
+function isContainerBlock(block) {
+  if (!block || !block.name) return false;
+  const n = block.name.replace('minecraft:', '');
+  return /chest|trapped_chest|barrel|hopper|dropper|dispenser|furnace|smoker|blast_furnace|shulker|ender_chest|brewing|lectern|beacon|enchanting|anvil|crafting_table|loom|smithing|grindstone|stonecutter|cartography|crafter/.test(n);
+}
+
+async function activateBlockNoLook(block) {
+  if (!bot || !block) return;
+  try {
+    await bot.activateBlock(block);
+  } catch (e) {
+    try { bot.activateItem(false); } catch (e2) {}
+  }
+}
+
 function createBot(host, port) {
   if (bot) {
     try { bot.removeAllListeners(); bot.quit(); } catch (e) {}
@@ -286,6 +304,7 @@ function createBot(host, port) {
   bot.once('spawn', () => {
     isConnected = true;
     console.log(`Spawned as ${bot.username}`);
+    patchBotLook(bot);
   });
 
   bot.on('login', () => {
