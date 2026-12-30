@@ -186,16 +186,17 @@ function startLoop() {
 
     async function doRightClick() {
       try {
+        safeControl('sneak', sneakOn);
         const block = bot.blockAtCursor(4.5);
         const held = bot.heldItem;
         if (block && block.name !== 'air') {
-          if (isPlaceableItem(held)) {
-            const ok = await placeAgainstBlock(block);
-            if (!ok) {
-              try { bot.activateItem(false); } catch (e) {}
-            }
-          } else {
+          const container = isContainerBlock(block);
+          if (isPlaceableItem(held) || sneakOn) {
+            await placeAgainstBlock(block);
+          } else if (!container) {
             await activateBlockNoLook(block);
+          } else {
+            try { bot.activateItem(false); } catch (e) {}
           }
         } else {
           try { bot.activateItem(false); } catch (e) {}
@@ -416,9 +417,12 @@ function isPlaceableItem(item) {
   if (!n) return false;
   try {
     const md = require('minecraft-data')(bot.version);
-    if (md.blocksByName[n]) return true;
+    if (md.blocksByName && md.blocksByName[n]) return true;
+    if (md.itemsByName && md.itemsByName[n] && md.blocksByName && md.blocksByName[n]) return true;
   } catch (e) {}
-  return /sapling|torch|seed|_block$|dirt|cobble|stone|log|plank|wool|concrete|terracotta|glass|slab|stairs|fence|wall|carpet|button|lever|rail|flower|mushroom|kelp|bamboo|sugar_cane|cactus|obsidian|sand|gravel|netherrack|end_stone|deepslate|basalt|netherite|iron_block|gold_block|diamond_block|emerald|copper|amethyst|sculk|moss|leaves|azalea|propagule|fungus|roots|vine|lily|carpet|banner|sign|frame|candle|pot|head|skull/.test(n);
+  if (n.includes('sapling') || n.includes('torch') || n.includes('seed') || n.includes('propagule')) return true;
+  if (n.endsWith('_block') || n.endsWith('_log') || n.endsWith('_planks') || n.endsWith('_wool')) return true;
+  return /dirt|cobble|stone|glass|slab|stairs|fence|wall|carpet|button|lever|rail|flower|mushroom|kelp|bamboo|sugar_cane|cactus|obsidian|sand|gravel|netherrack|deepslate|basalt|leaves|moss|sculk|candle|banner|sign|frame|pot|head|skull|concrete|terracotta|ice|snow|clay|sponge|hay|melon|pumpkin|ladder|scaffolding|honey|slime|tnt|piston|observer|dropper|dispenser|hopper|chest|barrel|shulker/.test(n);
 }
 
 async function activateBlockNoLook(block) {
@@ -432,21 +436,53 @@ async function activateBlockNoLook(block) {
 
 async function placeAgainstBlock(block) {
   if (!bot || !block) return false;
-  const face = getLookFace(block);
+  safeControl('sneak', true);
   try {
-    await bot.placeBlock(block, face);
-    return true;
-  } catch (e) {
+    bot._client.write('entity_action', {
+      entityId: bot.entity.id,
+      actionId: 0,
+      jumpBoost: 0
+    });
+  } catch (e) {}
+  await new Promise((r) => setTimeout(r, 50));
+
+  const face = getLookFace(block);
+  const tryPlace = async (f) => {
+    try {
+      await bot.placeBlock(block, f, { forceLook: 'ignore' });
+      return true;
+    } catch (e1) {
+      try {
+        await bot.placeBlock(block, f);
+        return true;
+      } catch (e2) {
+        return false;
+      }
+    }
+  };
+
+  try {
+    if (await tryPlace(face)) return true;
     const faces = [
       new Vec3(0, 1, 0), new Vec3(0, -1, 0),
       new Vec3(1, 0, 0), new Vec3(-1, 0, 0),
       new Vec3(0, 0, 1), new Vec3(0, 0, -1)
     ];
     for (const f of faces) {
+      if (await tryPlace(f)) return true;
+    }
+  } finally {
+    if (!sneakOn) {
+      safeControl('sneak', false);
       try {
-        await bot.placeBlock(block, f);
-        return true;
-      } catch (e2) {}
+        bot._client.write('entity_action', {
+          entityId: bot.entity.id,
+          actionId: 1,
+          jumpBoost: 0
+        });
+      } catch (e) {}
+    } else {
+      safeControl('sneak', true);
     }
   }
   return false;
