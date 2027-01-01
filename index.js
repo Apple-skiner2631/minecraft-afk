@@ -129,6 +129,9 @@ function startLoop() {
   actionTimer = setInterval(() => {
     if (!bot || !bot.entity || !isConnected) return;
     safeControl('sneak', sneakOn);
+    if (sneakOn) {
+      try { bot._client.write('player_input', { flags: 0x20 }); } catch (e) {}
+    }
     safeControl('forward', false);
     safeControl('back', false);
     safeControl('left', false);
@@ -434,58 +437,102 @@ async function activateBlockNoLook(block) {
   }
 }
 
-async function placeAgainstBlock(block) {
-  if (!bot || !block) return false;
-  safeControl('sneak', true);
+let placeSeq = 1;
+
+function faceToDirection(face) {
+  if (!face) return 1;
+  if (face.y > 0) return 1;
+  if (face.y < 0) return 0;
+  if (face.z < 0) return 2;
+  if (face.z > 0) return 3;
+  if (face.x < 0) return 4;
+  if (face.x > 0) return 5;
+  return 1;
+}
+
+function sendSneakState(on) {
+  safeControl('sneak', !!on);
+  try {
+    bot._client.write('player_input', { flags: on ? 0x20 : 0 });
+  } catch (e) {}
   try {
     bot._client.write('entity_action', {
       entityId: bot.entity.id,
-      actionId: 0,
+      actionId: on ? 0 : 1,
       jumpBoost: 0
     });
   } catch (e) {}
-  await new Promise((r) => setTimeout(r, 50));
+  try {
+    bot._client.write('player_command', {
+      entityId: bot.entity.id,
+      actionId: on ? 0 : 1,
+      jumpBoost: 0
+    });
+  } catch (e) {}
+}
+
+function placeRaw(block, face) {
+  if (!bot || !block) return false;
+  const direction = faceToDirection(face);
+  let sequence = placeSeq++;
+  try {
+    if (typeof bot._nextSequence === 'function') sequence = bot._nextSequence();
+  } catch (e) {}
+  const cursor = { x: 0.5, y: 0.5, z: 0.5 };
+  let sent = false;
+  try {
+    bot._client.write('block_place', {
+      location: block.position,
+      direction,
+      hand: 0,
+      cursorX: cursor.x,
+      cursorY: cursor.y,
+      cursorZ: cursor.z,
+      insideBlock: false,
+      sequence,
+      worldBorderHit: false
+    });
+    sent = true;
+  } catch (e1) {
+    try {
+      bot._client.write('use_item_on', {
+        hand: 0,
+        location: block.position,
+        direction,
+        cursorPos: cursor,
+        insideBlock: false,
+        sequence
+      });
+      sent = true;
+    } catch (e2) {
+      console.error('place packet failed:', e2.message || e1.message);
+    }
+  }
+  try { bot.swingArm('right'); } catch (e) {}
+  return sent;
+}
+
+async function placeAgainstBlock(block) {
+  if (!bot || !block) return false;
+  sendSneakState(true);
+  await new Promise((r) => setTimeout(r, 30));
 
   const face = getLookFace(block);
-  const tryPlace = async (f) => {
-    try {
-      await bot.placeBlock(block, f, { forceLook: 'ignore' });
-      return true;
-    } catch (e1) {
-      try {
-        await bot.placeBlock(block, f);
-        return true;
-      } catch (e2) {
-        return false;
-      }
-    }
-  };
-
-  try {
-    if (await tryPlace(face)) return true;
+  const ok = placeRaw(block, face);
+  if (!ok) {
     const faces = [
       new Vec3(0, 1, 0), new Vec3(0, -1, 0),
       new Vec3(1, 0, 0), new Vec3(-1, 0, 0),
       new Vec3(0, 0, 1), new Vec3(0, 0, -1)
     ];
     for (const f of faces) {
-      if (await tryPlace(f)) return true;
-    }
-  } finally {
-    if (!sneakOn) {
-      safeControl('sneak', false);
-      try {
-        bot._client.write('entity_action', {
-          entityId: bot.entity.id,
-          actionId: 1,
-          jumpBoost: 0
-        });
-      } catch (e) {}
-    } else {
-      safeControl('sneak', true);
+      if (placeRaw(block, f)) break;
     }
   }
-  return false;
+
+  if (!sneakOn) sendSneakState(false);
+  else sendSneakState(true);
+  return true;
 }
 
 function createBot(host, port) {
