@@ -25,17 +25,22 @@ function toNotchianPitch(rad) {
 }
 
 
-const DISCORD_TOKEN = process.env.DISCORD_TOKEN;
-const DISCORD_CLIENT_ID = process.env.DISCORD_CLIENT_ID;
-const DISCORD_CLIENT_SECRET = process.env.DISCORD_CLIENT_SECRET;
-const OWNER_ID = process.env.OWNER_ID;
-const MC_HOST = process.env.MC_HOST || 'localhost';
-const MC_PORT = parseInt(process.env.MC_PORT || '25565');
-const MC_VERSION = process.env.MC_VERSION || '1.21.11';
-const PROFILES_FOLDER = process.env.PROFILES_FOLDER || './profiles';
-const BASE_URL = process.env.BASE_URL || 'https://minecraft-afk-lnnr.onrender.com';
-const SESSION_SECRET = process.env.SESSION_SECRET || 'minecraft-afk-secret-change-me';
-const STORAGE_CHANNEL_ID = process.env.STORAGE_CHANNEL_ID || '';
+function env(name, fallback) {
+  const v = process.env[name];
+  if (v == null || v === '') return fallback;
+  return String(v).trim();
+}
+const DISCORD_TOKEN = env('DISCORD_TOKEN');
+const DISCORD_CLIENT_ID = env('DISCORD_CLIENT_ID');
+const DISCORD_CLIENT_SECRET = env('DISCORD_CLIENT_SECRET');
+const OWNER_ID = env('OWNER_ID');
+const MC_HOST = env('MC_HOST', 'localhost');
+const MC_PORT = parseInt(env('MC_PORT', '25565'), 10);
+const MC_VERSION = env('MC_VERSION', '1.21.11');
+const PROFILES_FOLDER = env('PROFILES_FOLDER', './profiles');
+const BASE_URL = env('BASE_URL', 'https://minecraft-afk-lnnr.onrender.com').replace(/\/$/, '');
+const SESSION_SECRET = env('SESSION_SECRET', 'minecraft-afk-secret-change-me');
+const STORAGE_CHANNEL_ID = env('STORAGE_CHANNEL_ID', '');
 
 if (!DISCORD_TOKEN || !DISCORD_CLIENT_ID || !OWNER_ID) {
   console.error('Missing DISCORD_TOKEN / DISCORD_CLIENT_ID / OWNER_ID');
@@ -779,32 +784,68 @@ app.get('/auth/discord', (req, res) => {
 
 app.get('/callback', async (req, res) => {
   const code = req.query.code;
-  if (!code) return res.redirect('/');
+  if (!code) {
+    console.error('OAuth: missing code', req.query);
+    return res.status(400).send('缺少授權 code，請回首頁重試');
+  }
+  if (!DISCORD_CLIENT_SECRET) {
+    return res.status(500).send('未設定 DISCORD_CLIENT_SECRET');
+  }
+  const redirectUri = `${BASE_URL}/callback`;
+  console.log('OAuth token exchange, redirect_uri=', redirectUri);
   try {
+    const body = new URLSearchParams({
+      client_id: DISCORD_CLIENT_ID,
+      client_secret: DISCORD_CLIENT_SECRET,
+      grant_type: 'authorization_code',
+      code: String(code),
+      redirect_uri: redirectUri
+    });
     const tokenRes = await fetch('https://discord.com/api/oauth2/token', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        client_id: DISCORD_CLIENT_ID,
-        client_secret: DISCORD_CLIENT_SECRET,
-        grant_type: 'authorization_code',
-        code,
-        redirect_uri: `${BASE_URL}/callback`
-      })
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Accept': 'application/json'
+      },
+      body
     });
-    const tokenData = await tokenRes.json();
-    if (!tokenData.access_token) return res.redirect('/');
+    const raw = await tokenRes.text();
+    let tokenData;
+    try {
+      tokenData = JSON.parse(raw);
+    } catch (parseErr) {
+      console.error('OAuth token non-JSON status=', tokenRes.status, 'body=', raw.slice(0, 300));
+      return res.status(500).send(
+        `<h1 style="color:#f66;text-align:center;margin-top:40px">Discord OAuth 失敗</h1>` +
+        `<p style="text-align:center;color:#ccc">HTTP ${tokenRes.status}</p>` +
+        `<p style="text-align:center;color:#8ab4d4;max-width:520px;margin:12px auto">` +
+        `請確認 Render 環境變數：<br>BASE_URL = <b>${BASE_URL}</b><br>` +
+        `Discord Developer Portal → OAuth2 → Redirects 必須完全一致：<br><b>${redirectUri}</b><br>` +
+        `以及 CLIENT_ID / CLIENT_SECRET 正確（不要有多餘空格）</p>` +
+        `<p style="text-align:center"><a href="/" style="color:#7ec8ff">回首頁</a></p>`
+      );
+    }
+    if (!tokenData.access_token) {
+      console.error('OAuth no access_token:', tokenData);
+      return res.status(400).send(
+        `<h1 style="color:#f66;text-align:center;margin-top:40px">授權失敗</h1>` +
+        `<pre style="color:#ccc;max-width:600px;margin:12px auto;white-space:pre-wrap">${JSON.stringify(tokenData, null, 2)}</pre>` +
+        `<p style="text-align:center"><a href="/" style="color:#7ec8ff">回首頁</a></p>`
+      );
+    }
     const userRes = await fetch('https://discord.com/api/users/@me', {
       headers: { Authorization: `Bearer ${tokenData.access_token}` }
     });
     const user = await userRes.json();
-    if (user.id !== OWNER_ID) return res.send('<h1 style="color:#f66;text-align:center;margin-top:80px">拒絕存取</h1>');
+    if (String(user.id) !== String(OWNER_ID)) {
+      return res.send('<h1 style="color:#f66;text-align:center;margin-top:80px">拒絕存取</h1>');
+    }
     req.session.userId = user.id;
     req.session.username = user.username;
     res.redirect('/inventory');
   } catch (e) {
     console.error('OAuth error:', e);
-    res.redirect('/');
+    res.status(500).send('OAuth 錯誤，請查看伺服器日誌');
   }
 });
 
