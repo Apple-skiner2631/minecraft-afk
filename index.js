@@ -549,6 +549,60 @@ function getLookFace(block) {
   return new Vec3(0, 1, 0);
 }
 
+
+function isContainerLike(block) {
+  if (!block || !block.name) return false;
+  const n = block.name.replace('minecraft:', '');
+  return /^(dispenser|dropper|chest|trapped_chest|barrel|hopper|furnace|smoker|blast_furnace|shulker_box|ender_chest|brewing_stand|lectern|crafter)$/.test(n) ||
+    n.endsWith('shulker_box');
+}
+
+function isPlantableSurface(block) {
+  if (!block || !block.name) return false;
+  const n = block.name.replace('minecraft:', '');
+  // all common soils + moss etc. for saplings / propagules / bamboo / sugar cane base
+  return /^(dirt|coarse_dirt|grass_block|podzol|mycelium|rooted_dirt|mud|muddy_mangrove_roots|farmland|moss_block|pale_moss_block|soul_soil|crimson_nylium|warped_nylium)$/.test(n) ||
+    n.includes('dirt') || n.endsWith('_nylium');
+}
+
+function isReplaceable(block) {
+  if (!block) return true;
+  const n = (block.name || '').replace('minecraft:', '');
+  return n === 'air' || n === 'cave_air' || n === 'void_air' ||
+    n === 'water' || n === 'lava' || n === 'short_grass' || n === 'tall_grass' ||
+    n === 'fern' || n === 'dead_bush' || n === 'snow' || n === 'vine' ||
+    n.includes('sapling') || n.endsWith('_leaves') || n === 'light';
+}
+
+/**
+ * When crosshair is on a container/log/etc, find a nearby plantable surface
+ * (dirt, coarse dirt, moss, ...) with replaceable block above — the real plant spot.
+ */
+function findNearbyPlantSpot(fromBlock, maxR = 2) {
+  if (!bot || !fromBlock) return null;
+  const o = fromBlock.position;
+  const candidates = [];
+  for (let dy = -2; dy <= 1; dy++) {
+    for (let dx = -maxR; dx <= maxR; dx++) {
+      for (let dz = -maxR; dz <= maxR; dz++) {
+        if (dx === 0 && dy === 0 && dz === 0) continue;
+        const pos = o.offset(dx, dy, dz);
+        const soil = bot.blockAt(pos);
+        if (!isPlantableSurface(soil)) continue;
+        const above = bot.blockAt(pos.offset(0, 1, 0));
+        if (!isReplaceable(above)) continue;
+        // prefer lower and closer to the look direction
+        const dist = Math.abs(dx) + Math.abs(dy) + Math.abs(dz);
+        const score = dist + (dy > 0 ? 2 : 0) + (dy < 0 ? -0.5 : 0);
+        candidates.push({ block: soil, score, face: new Vec3(0, 1, 0), cursor: new Vec3(0.5, 1, 0.5) });
+      }
+    }
+  }
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => a.score - b.score);
+  return candidates[0];
+}
+
 function isPlaceableItem(item) {
   if (!item) return false;
   const n = (item.name || '').replace('minecraft:', '');
@@ -697,11 +751,12 @@ async function placeAgainstBlock(block, hit) {
   await new Promise((r) => setTimeout(r, 50));
 
   const held = bot.heldItem;
+  const heldName = held ? (held.name || '').replace('minecraft:', '') : '';
   const yaw = bot.entity ? toNotchianYaw(bot.entity.yaw) : '?';
   const pitch = bot.entity ? toNotchianPitch(bot.entity.pitch) : '?';
   console.log(
     'USE',
-    held ? held.name : 'empty',
+    heldName || 'empty',
     'on',
     block.name,
     'at',
@@ -714,7 +769,32 @@ async function placeAgainstBlock(block, hit) {
     yaw, pitch
   );
 
-  const ok = await carpetLikeUseOnBlock(block, hit ? hit.face : null, hit ? hit.cursor : null);
+  let target = block;
+  let face = hit ? hit.face : null;
+  let cursor = hit ? hit.cursor : null;
+
+  // Looking at dispenser/container/log while holding something that plants on soil:
+  // place on nearby plantable surface (dirt / coarse dirt / moss / ...) instead.
+  // This is the tree-farm case: crosshair on dispenser, sapling goes on the dirt below.
+  const plantItem = heldName.includes('sapling') || heldName.includes('propagule') ||
+    heldName === 'bamboo' || heldName === 'sugar_cane' || heldName === 'cactus';
+  if (plantItem && !isPlantableSurface(block)) {
+    const spot = findNearbyPlantSpot(block);
+    if (spot) {
+      console.log(
+        'PLANT_ON',
+        spot.block.name,
+        'at',
+        spot.block.position.x, spot.block.position.y, spot.block.position.z,
+        '(was looking at', block.name + ')'
+      );
+      target = spot.block;
+      face = spot.face;
+      cursor = spot.cursor;
+    }
+  }
+
+  const ok = await carpetLikeUseOnBlock(target, face, cursor);
   if (!sneakOn) sendSneakState(false);
   else sendSneakState(true);
   return ok;
