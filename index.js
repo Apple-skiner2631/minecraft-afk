@@ -211,9 +211,29 @@ function startLoop() {
     }
 
     if (leftHoldOn) {
-      doAttack();
+      try {
+        const block = bot.blockAtCursor(4.5);
+        if (block && block.name !== 'air' && block.name !== 'cave_air' && block.name !== 'void_air') {
+          const same = bot.targetDigBlock &&
+            bot.targetDigBlock.position.x === block.position.x &&
+            bot.targetDigBlock.position.y === block.position.y &&
+            bot.targetDigBlock.position.z === block.position.z;
+          if (!same) {
+            try { bot.stopDigging(); } catch (e) {}
+            bot.dig(block, true).catch(() => {});
+          }
+        } else {
+          try { if (bot.targetDigBlock) bot.stopDigging(); } catch (e) {}
+          doAttack();
+        }
+      } catch (e) {
+        doAttack();
+      }
       if (lockLook) { try { bot.look(lockYaw, lockPitch, true); } catch (e) {} }
       tryRefill();
+    } else {
+      // 長按關閉時停止挖掘
+      try { if (bot.targetDigBlock) bot.stopDigging(); } catch (e) {}
     }
 
     if (rightClickOn) {
@@ -919,8 +939,8 @@ p{color:#8ab4d4;margin-bottom:28px;font-size:14px}
 .btn:hover{transform:translateY(-2px);box-shadow:0 8px 28px rgba(88,101,242,.55)}
 </style></head><body>
 <div class="bg">${Array.from({length:18},()=>`<span style="left:${Math.random()*100}%;top:${Math.random()*100}%;animation-delay:${Math.random()*10}s;width:${12+Math.random()*28}px;height:${12+Math.random()*28}px"></span>`).join('')}</div>
-<div class="card"><h1>Minecraft AFK Bot</h1><p>Inventory & Control Panel</p>
-<a class="btn" href="/auth/discord">Login with Discord</a></div></body></html>`);
+<div class="card"><h1>Minecraft AFK Bot</h1><p>背包與控制面板</p>
+<a class="btn" href="/auth/discord">使用 Discord 登入</a></div></body></html>`);
 });
 
 app.get('/auth/discord', (req, res) => {
@@ -955,7 +975,7 @@ app.get('/callback', async (req, res) => {
       headers: { Authorization: `Bearer ${tokenData.access_token}` }
     });
     const user = await userRes.json();
-    if (user.id !== OWNER_ID) return res.send('<h1 style="color:#f66;text-align:center;margin-top:80px">Access Denied</h1>');
+    if (user.id !== OWNER_ID) return res.send('<h1 style="color:#f66;text-align:center;margin-top:80px">拒絕存取</h1>');
     req.session.userId = user.id;
     req.session.username = user.username;
     res.redirect('/inventory');
@@ -1061,7 +1081,7 @@ app.post('/api/action', requireAuth, async (req, res) => {
 
 app.get('/inventory', requireAuth, (req, res) => {
   res.send(`<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Inventory</title>
+<title>背包控制</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 body{min-height:100vh;background:#121a28;font-family:system-ui,sans-serif;color:#d8e6ff;padding:12px}
@@ -1098,24 +1118,24 @@ a{color:#7ec8ff;font-size:12px;text-decoration:none}
 #ctx div:hover{background:#2a3a55}
 </style></head><body>
 <div class="top">
-  <h1>Inventory Control</h1>
-  <div><span class="info" id="userInfo">-</span> · <a href="/logout">Logout</a></div>
+  <h1>背包控制</h1>
+  <div><span class="info" id="userInfo">-</span> · <a href="/logout">登出</a></div>
 </div>
 <div class="panel">
   <div class="row">
-    <button class="btn blue" onclick="doJoin()">Join</button>
-    <button class="btn red" onclick="doLeave()">Leave</button>
-    <button class="btn" id="btnSneak" onclick="tog('sneak')">Sneak OFF</button>
-    <button class="btn" id="btnLeft" onclick="tog('leftclick')">LeftClick OFF</button>
-    <button class="btn" id="btnLeftHold" onclick="tog('lefthold')">LeftHold OFF</button>
-    <button class="btn" id="btnRight" onclick="tog('rightclick')">RightClick OFF</button>
-    <button class="btn" id="btnHold" onclick="tog('righthold')">RightHold OFF</button>
-    <button class="btn" id="btnBlock" onclick="tog('blockContainers')">BlockCont ON</button>
-    <button class="btn" id="btnRefill" onclick="tog('autoRefill')">AutoRefill ON</button>
-    <button class="btn" id="btnLock" onclick="tog('lockLook')">LockLook OFF</button>
-    <button class="btn" onclick="act('rightonce')">Use Once</button>
-    <button class="btn red" onclick="act('dropAll')">Drop All</button>
-    <button class="btn" onclick="refresh()">Refresh</button>
+    <button class="btn blue" onclick="doJoin()">連線</button>
+    <button class="btn red" onclick="doLeave()">斷線</button>
+    <button class="btn" id="btnSneak" onclick="tog('sneak')">蹲下 關</button>
+    <button class="btn" id="btnLeft" onclick="tog('leftclick')">左鍵連點 關</button>
+    <button class="btn" id="btnLeftHold" onclick="tog('lefthold')">左鍵長按 關</button>
+    <button class="btn" id="btnRight" onclick="tog('rightclick')">右鍵連點 關</button>
+    <button class="btn" id="btnHold" onclick="tog('righthold')">右鍵長按 關</button>
+    <button class="btn" id="btnBlock" onclick="tog('blockContainers')">擋容器 開</button>
+    <button class="btn" id="btnRefill" onclick="tog('autoRefill')">自動補貨 開</button>
+    <button class="btn" id="btnLock" onclick="tog('lockLook')">鎖定視角 關</button>
+    <button class="btn" onclick="act('rightonce')">右鍵一次</button>
+    <button class="btn red" onclick="act('dropAll')">全部丟棄</button>
+    <button class="btn" onclick="refresh()">重新整理</button>
   </div>
   <div class="row join-row">
     <input id="joinIp" placeholder="IP">
@@ -1123,13 +1143,13 @@ a{color:#7ec8ff;font-size:12px;text-decoration:none}
   </div>
   <div class="chat">
     <input id="chatInput" placeholder="聊天或指令..." onkeydown="if(event.key==='Enter')sendChat()">
-    <button onclick="sendChat()">Send</button>
+    <button onclick="sendChat()">送出</button>
   </div>
 </div>
 <div class="wrap">
-  <div class="sec"><h3>裝備 Armor（頭 / 胸 / 腿 / 鞋 / 副手）</h3><div class="grid g5" id="armor"></div></div>
-  <div class="sec"><h3>主背包 Inventory</h3><div class="grid g9" id="main"></div></div>
-  <div class="sec"><h3>熱鍵欄 Hotbar（點選切換主手）</h3><div class="grid g9" id="hot"></div></div>
+  <div class="sec"><h3>裝備（頭 / 胸 / 腿 / 鞋 / 副手）</h3><div class="grid g5" id="armor"></div></div>
+  <div class="sec"><h3>主背包</h3><div class="grid g9" id="main"></div></div>
+  <div class="sec"><h3>熱鍵欄（點選切換主手）</h3><div class="grid g9" id="hot"></div></div>
 </div>
 <div class="status" id="status">Loading...</div>
 <div id="ctx"></div>
@@ -1147,22 +1167,22 @@ async function refresh(){
     inv=await r.json();
     render();
   }catch(e){
-    document.getElementById('status').textContent='Error loading inventory';
+    document.getElementById('status').textContent='讀取背包失敗';
   }
 }
 function render(){
   document.getElementById('userInfo').textContent=(inv.username||'-')+(inv.connected?' ●':' ○');
-  let st=inv.connected?'Online':'Offline';
+  let st=inv.connected?'已連線':'未連線';
   if(inv.pos) st+=' | '+inv.pos.x+', '+inv.pos.y+', '+inv.pos.z;
   document.getElementById('status').textContent=st;
-  setBtn('btnSneak','Sneak',inv.sneak);
-  setBtn('btnLeft','LeftClick',inv.leftClick);
-  setBtn('btnLeftHold','LeftHold',inv.leftHold);
-  setBtn('btnRight','RightClick',inv.rightClick);
-  setBtn('btnHold','RightHold',inv.rightHold);
-  setBtn('btnBlock','BlockCont',inv.blockContainers);
-  setBtn('btnRefill','AutoRefill',inv.autoRefill);
-  setBtn('btnLock','LockLook',inv.lockLook);
+  setBtn('btnSneak','蹲下',inv.sneak);
+  setBtn('btnLeft','左鍵連點',inv.leftClick);
+  setBtn('btnLeftHold','左鍵長按',inv.leftHold);
+  setBtn('btnRight','右鍵連點',inv.rightClick);
+  setBtn('btnHold','右鍵長按',inv.rightHold);
+  setBtn('btnBlock','擋容器',inv.blockContainers);
+  setBtn('btnRefill','自動補貨',inv.autoRefill);
+  setBtn('btnLock','鎖定視角',inv.lockLook);
   fill('armor',[5,6,7,8,45]);
   const mainSlots=[]; for(let i=9;i<36;i++) mainSlots.push(i); fill('main',mainSlots);
   const hotSlots=[]; for(let i=36;i<45;i++) hotSlots.push(i); fill('hot',hotSlots,true);
@@ -1170,7 +1190,7 @@ function render(){
 function setBtn(id,lab,on){
   const el=document.getElementById(id);
   if(!el) return;
-  el.textContent=lab+' '+(on?'ON':'OFF');
+  el.textContent=lab+' '+(on?'開':'關');
   el.className='btn'+(on?' on':'');
 }
 function fill(id, slots, isHot){
