@@ -192,14 +192,13 @@ function startLoop() {
     async function doRightClick() {
       try {
         safeControl('sneak', sneakOn);
-        // Prefer precise raycast so face/cursor match the real crosshair hit
-        // (needed to place saplings on dirt diagonally under a dispenser)
         const hit = raycastHit(4.5);
-        const block = (hit && hit.block) ? hit.block : bot.blockAtCursor(4.5);
-        if (block && block.name !== 'air') {
-          // Carpet: always gameMode.useItemOn(hit) — sneak decides place vs open
+        const block = hit && hit.block ? hit.block : bot.blockAtCursor(4.5);
+        if (block && block.name !== 'air' && block.name !== 'cave_air') {
+          // sneak or holding placeable => place against the block under crosshair
+          // otherwise open/activate (chest, dispenser, etc.)
           if (sneakOn || isPlaceableItem(bot.heldItem)) {
-            await placeAgainstBlock(block);
+            await placeAgainstBlock(block, hit);
           } else {
             await activateBlockNoLook(block);
           }
@@ -414,164 +413,129 @@ function getLookDirection() {
 }
 
 /**
- * Proper raycast from eyes along look vector.
- * Returns { block, face, cursor } where face is unit normal (outward),
- * cursor is local 0-1 hit point on the block, or null.
+ * Minecraft-style DDA voxel raycast from eyes along look.
+ * Returns first non-air block, the face the ray entered, and local cursor (0-1).
  */
 function raycastHit(maxDistance = 4.5) {
-  if (!bot || !bot.entity || !bot.world) return null;
+  if (!bot || !bot.entity) return null;
   const eye = bot.entity.position.offset(0, bot.entity.eyeHeight || 1.62, 0);
   const dir = getLookDirection();
+  if (dir.x === 0 && dir.y === 0 && dir.z === 0) return null;
 
-  // Prefer prismarine-world / mineflayer raycast if present
+  // Prefer engine raycast if it returns a real hit
   try {
-    if (typeof bot.world.raycast === 'function') {
+    if (bot.world && typeof bot.world.raycast === 'function') {
       const hit = bot.world.raycast(eye, dir, maxDistance);
-      if (hit && hit.block) {
-        // hit shapes vary by version: {block, face, intersect} or similar
-        let face = hit.face || hit.faceVector || null;
-        if (face && !(face instanceof Vec3)) {
-          // face may be a number (0-5) in some versions
-          if (typeof face === 'number') {
-            const faces = [
-              new Vec3(0, -1, 0), // 0 bottom
-              new Vec3(0, 1, 0),  // 1 top
-              new Vec3(0, 0, -1), // 2 north
-              new Vec3(0, 0, 1),  // 3 south
-              new Vec3(-1, 0, 0), // 4 west
-              new Vec3(1, 0, 0)   // 5 east
-            ];
-            face = faces[face] || new Vec3(0, 1, 0);
-          } else {
-            face = new Vec3(face.x || 0, face.y || 0, face.z || 0);
-          }
+      if (hit && hit.block && hit.block.name !== 'air') {
+        let face = hit.faceVector || hit.face || null;
+        if (typeof face === 'number') {
+          const faces = [
+            new Vec3(0, -1, 0), new Vec3(0, 1, 0),
+            new Vec3(0, 0, -1), new Vec3(0, 0, 1),
+            new Vec3(-1, 0, 0), new Vec3(1, 0, 0)
+          ];
+          face = faces[face] || new Vec3(0, 1, 0);
+        } else if (face && !(face instanceof Vec3)) {
+          face = new Vec3(face.x || 0, face.y || 0, face.z || 0);
         }
-        if (!face) face = new Vec3(0, 1, 0);
+        if (!face || (face.x === 0 && face.y === 0 && face.z === 0)) {
+          face = new Vec3(0, 1, 0);
+        }
         let cursor = new Vec3(0.5, 0.5, 0.5);
-        if (hit.intersect) {
-          const p = hit.intersect;
+        const ip = hit.intersect || hit.position;
+        if (ip) {
           const bp = hit.block.position;
           cursor = new Vec3(
-            Math.max(0, Math.min(1, p.x - bp.x)),
-            Math.max(0, Math.min(1, p.y - bp.y)),
-            Math.max(0, Math.min(1, p.z - bp.z))
-          );
-        } else if (hit.position) {
-          // some versions put world hit in .position
-          const p = hit.position;
-          const bp = hit.block.position;
-          cursor = new Vec3(
-            Math.max(0, Math.min(1, p.x - bp.x)),
-            Math.max(0, Math.min(1, p.y - bp.y)),
-            Math.max(0, Math.min(1, p.z - bp.z))
+            Math.max(0, Math.min(1, ip.x - bp.x)),
+            Math.max(0, Math.min(1, ip.y - bp.y)),
+            Math.max(0, Math.min(1, ip.z - bp.z))
           );
         }
         return { block: hit.block, face, cursor };
       }
     }
-  } catch (e) {
-    console.error('raycast:', e.message);
+  } catch (e) {}
+
+  // DDA through the block grid (same idea as the vanilla client)
+  let x = Math.floor(eye.x);
+  let y = Math.floor(eye.y);
+  let z = Math.floor(eye.z);
+
+  const stepX = dir.x > 0 ? 1 : (dir.x < 0 ? -1 : 0);
+  const stepY = dir.y > 0 ? 1 : (dir.y < 0 ? -1 : 0);
+  const stepZ = dir.z > 0 ? 1 : (dir.z < 0 ? -1 : 0);
+
+  const tDeltaX = stepX !== 0 ? Math.abs(1 / dir.x) : Infinity;
+  const tDeltaY = stepY !== 0 ? Math.abs(1 / dir.y) : Infinity;
+  const tDeltaZ = stepZ !== 0 ? Math.abs(1 / dir.z) : Infinity;
+
+  let tMaxX = stepX !== 0 ? ((stepX > 0 ? (x + 1 - eye.x) : (eye.x - x)) / Math.abs(dir.x)) : Infinity;
+  let tMaxY = stepY !== 0 ? ((stepY > 0 ? (y + 1 - eye.y) : (eye.y - y)) / Math.abs(dir.y)) : Infinity;
+  let tMaxZ = stepZ !== 0 ? ((stepZ > 0 ? (z + 1 - eye.z) : (eye.z - z)) / Math.abs(dir.z)) : Infinity;
+
+  let face = new Vec3(0, 1, 0);
+  let t = 0;
+
+  for (let i = 0; i < 64; i++) {
+    if (t > maxDistance) break;
+
+    // skip the block we start inside
+    if (i > 0) {
+      const block = bot.blockAt(new Vec3(x, y, z));
+      if (block && block.name !== 'air' && block.name !== 'cave_air' && block.name !== 'void_air') {
+        // intersection point
+        const ix = eye.x + dir.x * t;
+        const iy = eye.y + dir.y * t;
+        const iz = eye.z + dir.z * t;
+        const cursor = new Vec3(
+          Math.max(0, Math.min(1, ix - x)),
+          Math.max(0, Math.min(1, iy - y)),
+          Math.max(0, Math.min(1, iz - z))
+        );
+        return { block, face, cursor };
+      }
+    }
+
+    if (tMaxX < tMaxY) {
+      if (tMaxX < tMaxZ) {
+        x += stepX;
+        t = tMaxX;
+        tMaxX += tDeltaX;
+        face = new Vec3(-stepX, 0, 0);
+      } else {
+        z += stepZ;
+        t = tMaxZ;
+        tMaxZ += tDeltaZ;
+        face = new Vec3(0, 0, -stepZ);
+      }
+    } else {
+      if (tMaxY < tMaxZ) {
+        y += stepY;
+        t = tMaxY;
+        tMaxY += tDeltaY;
+        face = new Vec3(0, -stepY, 0);
+      } else {
+        z += stepZ;
+        t = tMaxZ;
+        tMaxZ += tDeltaZ;
+        face = new Vec3(0, 0, -stepZ);
+      }
+    }
   }
 
-  // Fallback: blockAtCursor + improved face from look direction (not center-to-eye)
-  const block = bot.blockAtCursor(maxDistance);
-  if (!block || block.name === 'air') return null;
-
-  // Compute face by testing which face the ray is most likely to hit
-  // using the look direction relative to the block AABB
-  const bp = block.position;
-  const face = computeFaceFromRay(eye, dir, bp);
-  // Approximate cursor as center of that face
-  const cursor = new Vec3(
-    face.x !== 0 ? (face.x > 0 ? 1 : 0) : 0.5,
-    face.y !== 0 ? (face.y > 0 ? 1 : 0) : 0.5,
-    face.z !== 0 ? (face.z > 0 ? 1 : 0) : 0.5
-  );
-  return { block, face, cursor };
-}
-
-/**
- * Given eye + dir and a block pos (integer), pick the face the ray intersects.
- * Classic AABB slab method, returns outward normal.
- */
-function computeFaceFromRay(eye, dir, blockPos) {
-  const min = blockPos;
-  const max = blockPos.offset(1, 1, 1);
-  let tmin = 0;
-  let tmax = 4.5;
-  let hitFace = new Vec3(0, 1, 0);
-
-  // X slab
-  if (Math.abs(dir.x) > 1e-8) {
-    const t1 = (min.x - eye.x) / dir.x;
-    const t2 = (max.x - eye.x) / dir.x;
-    const tNear = Math.min(t1, t2);
-    const tFar = Math.max(t1, t2);
-    const faceNear = t1 < t2 ? new Vec3(-1, 0, 0) : new Vec3(1, 0, 0);
-    if (tNear > tmin) { tmin = tNear; hitFace = faceNear; }
-    if (tFar < tmax) tmax = tFar;
-  } else if (eye.x < min.x || eye.x > max.x) {
-    return new Vec3(0, 1, 0);
+  // last resort
+  const fallback = bot.blockAtCursor(maxDistance);
+  if (fallback && fallback.name !== 'air') {
+    return { block: fallback, face: new Vec3(0, 1, 0), cursor: new Vec3(0.5, 0.5, 0.5) };
   }
-
-  // Y slab
-  if (Math.abs(dir.y) > 1e-8) {
-    const t1 = (min.y - eye.y) / dir.y;
-    const t2 = (max.y - eye.y) / dir.y;
-    const tNear = Math.min(t1, t2);
-    const tFar = Math.max(t1, t2);
-    const faceNear = t1 < t2 ? new Vec3(0, -1, 0) : new Vec3(0, 1, 0);
-    if (tNear > tmin) { tmin = tNear; hitFace = faceNear; }
-    if (tFar < tmax) tmax = tFar;
-  } else if (eye.y < min.y || eye.y > max.y) {
-    return new Vec3(0, 1, 0);
-  }
-
-  // Z slab
-  if (Math.abs(dir.z) > 1e-8) {
-    const t1 = (min.z - eye.z) / dir.z;
-    const t2 = (max.z - eye.z) / dir.z;
-    const tNear = Math.min(t1, t2);
-    const tFar = Math.max(t1, t2);
-    const faceNear = t1 < t2 ? new Vec3(0, 0, -1) : new Vec3(0, 0, 1);
-    if (tNear > tmin) { tmin = tNear; hitFace = faceNear; }
-    if (tFar < tmax) tmax = tFar;
-  } else if (eye.z < min.z || eye.z > max.z) {
-    return new Vec3(0, 1, 0);
-  }
-
-  if (tmin > tmax || tmin < 0) return new Vec3(0, 1, 0);
-  return hitFace;
+  return null;
 }
 
 function getLookFace(block) {
-  // Kept for compatibility; prefer raycastHit
   const hit = raycastHit(4.5);
-  if (hit && hit.block && hit.block.position.equals(block.position)) return hit.face;
-  // legacy center-based as last resort
-  if (!bot || !bot.entity || !block) return new Vec3(0, 1, 0);
-  const eye = bot.entity.position.offset(0, bot.entity.eyeHeight || 1.62, 0);
-  const cx = block.position.x + 0.5;
-  const cy = block.position.y + 0.5;
-  const cz = block.position.z + 0.5;
-  const dx = eye.x - cx;
-  const dy = eye.y - cy;
-  const dz = eye.z - cz;
-  const ax = Math.abs(dx), ay = Math.abs(dy), az = Math.abs(dz);
-  if (ay >= ax && ay >= az) return new Vec3(0, dy > 0 ? 1 : -1, 0);
-  if (ax >= az) return new Vec3(dx > 0 ? 1 : -1, 0, 0);
-  return new Vec3(0, 0, dz > 0 ? 1 : -1);
+  if (hit && hit.block && block && hit.block.position.equals(block.position)) return hit.face;
+  return new Vec3(0, 1, 0);
 }
-
-
-
-
-
-/**
- * When holding sapling and primary hit is log/dispenser/etc,
- * find a nearby soil block that has air above it (the real plant spot).
- * Searches around the hit, preferring below/diagonal.
- */
 
 function isPlaceableItem(item) {
   if (!item) return false;
@@ -715,13 +679,14 @@ async function carpetLikeUseOnBlock(block, forcedFace, forcedCursor) {
   return false;
 }
 
-async function placeAgainstBlock(block) {
+async function placeAgainstBlock(block, hit) {
   if (!bot || !block) return false;
   sendSneakState(true);
-  // let sneak state sync one physics tick
   await new Promise((r) => setTimeout(r, 50));
 
   const held = bot.heldItem;
+  const yaw = bot.entity ? toNotchianYaw(bot.entity.yaw) : '?';
+  const pitch = bot.entity ? toNotchianPitch(bot.entity.pitch) : '?';
   console.log(
     'USE',
     held ? held.name : 'empty',
@@ -730,11 +695,12 @@ async function placeAgainstBlock(block) {
     'at',
     block.position.x, block.position.y, block.position.z,
     'sneak=',
-    !!bot.getControlState('sneak')
+    !!bot.getControlState('sneak'),
+    'look=',
+    yaw, pitch
   );
 
-  // Use real raycast hit (face + cursor) — no forced retarget
-  const ok = await carpetLikeUseOnBlock(block);
+  const ok = await carpetLikeUseOnBlock(block, hit ? hit.face : null, hit ? hit.cursor : null);
   if (!sneakOn) sendSneakState(false);
   else sendSneakState(true);
   return ok;
