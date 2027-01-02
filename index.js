@@ -134,9 +134,6 @@ function startLoop() {
   actionTimer = setInterval(() => {
     if (!bot || !bot.entity || !isConnected) return;
     safeControl('sneak', sneakOn);
-    if (sneakOn) {
-      try { bot._client.write('player_input', { flags: 0x20 }); } catch (e) {}
-    }
     safeControl('forward', false);
     safeControl('back', false);
     safeControl('left', false);
@@ -458,17 +455,7 @@ function faceToDirection(face) {
 function sendSneakState(on) {
   safeControl('sneak', !!on);
   try {
-    bot._client.write('player_input', { flags: on ? 0x20 : 0 });
-  } catch (e) {}
-  try {
     bot._client.write('entity_action', {
-      entityId: bot.entity.id,
-      actionId: on ? 0 : 1,
-      jumpBoost: 0
-    });
-  } catch (e) {}
-  try {
-    bot._client.write('player_command', {
       entityId: bot.entity.id,
       actionId: on ? 0 : 1,
       jumpBoost: 0
@@ -801,36 +788,57 @@ app.get('/callback', async (req, res) => {
       code: String(code),
       redirect_uri: redirectUri
     });
-    const tokenRes = await fetch('https://discord.com/api/oauth2/token', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Accept': 'application/json'
-      },
-      body
-    });
-    const raw = await tokenRes.text();
-    let tokenData;
-    try {
-      tokenData = JSON.parse(raw);
-    } catch (parseErr) {
-      console.error('OAuth token non-JSON status=', tokenRes.status, 'body=', raw.slice(0, 300));
+    let tokenData = null;
+    let lastRaw = '';
+    let lastStatus = 0;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (attempt > 0) {
+        const wait = Math.min(120, 30 * Math.pow(2, attempt - 1));
+        console.log(`OAuth rate-limited, wait ${wait}s (attempt ${attempt + 1}/4)`);
+        await new Promise((r) => setTimeout(r, wait * 1000));
+      }
+      const tokenRes = await fetch('https://discord.com/api/oauth2/token', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Accept': 'application/json'
+        },
+        body
+      });
+      lastStatus = tokenRes.status;
+      lastRaw = await tokenRes.text();
+      try {
+        tokenData = JSON.parse(lastRaw);
+      } catch (parseErr) {
+        console.error('OAuth token non-JSON status=', lastStatus, 'body=', lastRaw.slice(0, 300));
+        tokenData = null;
+        break;
+      }
+      if (tokenData.access_token) break;
+      const isRate = lastStatus === 429 || tokenData.error_code === 1015 || tokenData.error_name === 'rate_limited';
+      if (!isRate) break;
+      console.error('OAuth rate limited:', tokenData.title || tokenData.message || lastStatus);
+      tokenData = null;
+    }
+    if (!tokenData) {
       return res.status(500).send(
         `<h1 style="color:#f66;text-align:center;margin-top:40px">Discord OAuth 失敗</h1>` +
-        `<p style="text-align:center;color:#ccc">HTTP ${tokenRes.status}</p>` +
+        `<p style="text-align:center;color:#ccc">HTTP ${lastStatus}</p>` +
         `<p style="text-align:center;color:#8ab4d4;max-width:520px;margin:12px auto">` +
-        `請確認 Render 環境變數：<br>BASE_URL = <b>${BASE_URL}</b><br>` +
-        `Discord Developer Portal → OAuth2 → Redirects 必須完全一致：<br><b>${redirectUri}</b><br>` +
-        `以及 CLIENT_ID / CLIENT_SECRET 正確（不要有多餘空格）</p>` +
+        `請確認 Render 環境變數與 Redirect URI。<br>若是限流請等 1～2 分鐘再試。</p>` +
         `<p style="text-align:center"><a href="/" style="color:#7ec8ff">回首頁</a></p>`
       );
     }
     if (!tokenData.access_token) {
       console.error('OAuth no access_token:', tokenData);
-      return res.status(400).send(
-        `<h1 style="color:#f66;text-align:center;margin-top:40px">授權失敗</h1>` +
-        `<pre style="color:#ccc;max-width:600px;margin:12px auto;white-space:pre-wrap">${JSON.stringify(tokenData, null, 2)}</pre>` +
-        `<p style="text-align:center"><a href="/" style="color:#7ec8ff">回首頁</a></p>`
+      const isRate = lastStatus === 429 || tokenData.error_code === 1015;
+      return res.status(isRate ? 429 : 400).send(
+        `<h1 style="color:#f66;text-align:center;margin-top:40px">${isRate ? 'Discord 限流中' : '授權失敗'}</h1>` +
+        `<p style="text-align:center;color:#8ab4d4;max-width:520px;margin:12px auto">` +
+        (isRate
+          ? 'Discord Cloudflare 暫時限制請求（Error 1015）。請等待 <b>1～2 分鐘</b>後再點登入，不要連續狂點。'
+          : `<pre style="color:#ccc;text-align:left;white-space:pre-wrap">${JSON.stringify(tokenData, null, 2)}</pre>`) +
+        `</p><p style="text-align:center"><a href="/" style="color:#7ec8ff">回首頁</a></p>`
       );
     }
     const userRes = await fetch('https://discord.com/api/users/@me', {
