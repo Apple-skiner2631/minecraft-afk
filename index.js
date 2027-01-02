@@ -416,9 +416,21 @@ function getLookDirection() {
  * Minecraft-style DDA voxel raycast from eyes along look.
  * Returns first non-air block, the face the ray entered, and local cursor (0-1).
  */
+function getEyeHeight() {
+  if (!bot || !bot.entity) return 1.62;
+  // Prefer live value from physics (updates when sneaking)
+  if (typeof bot.entity.eyeHeight === 'number' && bot.entity.eyeHeight > 0.5) {
+    return bot.entity.eyeHeight;
+  }
+  // Fallback: sneaking pose is shorter
+  const sneaking = !!(sneakOn || (bot.getControlState && bot.getControlState('sneak')));
+  return sneaking ? 1.27 : 1.62;
+}
+
 function raycastHit(maxDistance = 4.5) {
   if (!bot || !bot.entity) return null;
-  const eye = bot.entity.position.offset(0, bot.entity.eyeHeight || 1.62, 0);
+  const eyeH = getEyeHeight();
+  const eye = bot.entity.position.offset(0, eyeH, 0);
   const dir = getLookDirection();
   if (dir.x === 0 && dir.y === 0 && dir.z === 0) return null;
 
@@ -696,6 +708,8 @@ async function placeAgainstBlock(block, hit) {
     block.position.x, block.position.y, block.position.z,
     'sneak=',
     !!bot.getControlState('sneak'),
+    'eyeH=',
+    getEyeHeight().toFixed(2),
     'look=',
     yaw, pitch
   );
