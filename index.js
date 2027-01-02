@@ -193,20 +193,18 @@ function startLoop() {
       try {
         safeControl('sneak', sneakOn);
         const block = bot.blockAtCursor(4.5);
-        const held = bot.heldItem;
         if (block && block.name !== 'air') {
-          const container = isContainerBlock(block);
-          if (isPlaceableItem(held) || sneakOn) {
+          // Carpet: always gameMode.useItemOn(hit) — sneak decides place vs open
+          if (sneakOn || isPlaceableItem(bot.heldItem)) {
             await placeAgainstBlock(block);
-          } else if (!container) {
-            await activateBlockNoLook(block);
           } else {
-            try { bot.activateItem(false); } catch (e) {}
+            await activateBlockNoLook(block);
           }
         } else {
           try { bot.activateItem(false); } catch (e) {}
         }
       } catch (e) {
+        console.error('doRightClick:', e.message);
         try { bot.activateItem(false); } catch (e4) {}
       }
     }
@@ -463,17 +461,47 @@ function sendSneakState(on) {
   } catch (e) {}
 }
 
-function placeRaw(block, face) {
+/**
+ * Carpet USE equivalent (client-side):
+ * raytrace block + face, then useItemOn = activateBlock / block_place packet.
+ * Does NOT wait for blockUpdate (placeBlock waits 5s and feels like "only swing").
+ */
+async function carpetLikeUseOnBlock(block) {
   if (!bot || !block) return false;
-  const direction = faceToDirection(face);
+  const face = getLookFace(block);
+  const cursor = new Vec3(0.5, 0.5, 0.5);
+
+  // Prefer mineflayer _genericPlace (same packet as placeBlock, no wait)
+  try {
+    if (typeof bot._genericPlace === 'function') {
+      await bot._genericPlace(block, face, {
+        forceLook: 'ignore',
+        swingArm: 'right',
+        showHand: true,
+        delta: cursor
+      });
+      return true;
+    }
+  } catch (e) {
+    console.error('_genericPlace:', e.message);
+  }
+
+  // activateBlock(block, direction, cursorPos) = useItemOn style
+  try {
+    await bot.activateBlock(block, face, cursor);
+    return true;
+  } catch (e) {
+    console.error('activateBlock:', e.message);
+  }
+
+  // Raw packet fallback
   let sequence = placeSeq++;
   try {
     if (typeof bot._nextSequence === 'function') sequence = bot._nextSequence();
   } catch (e) {}
-  const cursor = { x: 0.5, y: 0.5, z: 0.5 };
-  let sent = false;
-  try {
-    bot._client.write('block_place', {
+  const direction = faceToDirection(face);
+  const payloads = [
+    ['block_place', {
       location: block.position,
       direction,
       hand: 0,
@@ -483,48 +511,50 @@ function placeRaw(block, face) {
       insideBlock: false,
       sequence,
       worldBorderHit: false
-    });
-    sent = true;
-  } catch (e1) {
+    }],
+    ['use_item_on', {
+      hand: 0,
+      location: block.position,
+      direction,
+      cursorPos: { x: cursor.x, y: cursor.y, z: cursor.z },
+      insideBlock: false,
+      sequence
+    }]
+  ];
+  for (const [name, data] of payloads) {
     try {
-      bot._client.write('use_item_on', {
-        hand: 0,
-        location: block.position,
-        direction,
-        cursorPos: cursor,
-        insideBlock: false,
-        sequence
-      });
-      sent = true;
-    } catch (e2) {
-      console.error('place packet failed:', e2.message || e1.message);
+      bot._client.write(name, data);
+      try { bot.swingArm('right'); } catch (e) {}
+      return true;
+    } catch (e) {
+      console.error(name + ' fail:', e.message);
     }
   }
   try { bot.swingArm('right'); } catch (e) {}
-  return sent;
+  return false;
 }
 
 async function placeAgainstBlock(block) {
   if (!bot || !block) return false;
-  sendSneakState(true);
-  await new Promise((r) => setTimeout(r, 30));
-
-  const face = getLookFace(block);
-  const ok = placeRaw(block, face);
-  if (!ok) {
-    const faces = [
-      new Vec3(0, 1, 0), new Vec3(0, -1, 0),
-      new Vec3(1, 0, 0), new Vec3(-1, 0, 0),
-      new Vec3(0, 0, 1), new Vec3(0, 0, -1)
-    ];
-    for (const f of faces) {
-      if (placeRaw(block, f)) break;
-    }
-  }
-
+  const wantSneak = true;
+  sendSneakState(wantSneak);
+  // one physics tick for sneak to sync via mineflayer movement packets
+  await new Promise((r) => setTimeout(r, 50));
+  const held = bot.heldItem;
+  console.log(
+    'USE',
+    held ? held.name : 'empty',
+    'on',
+    block.name,
+    'at',
+    block.position.x, block.position.y, block.position.z,
+    'sneak=',
+    !!bot.getControlState('sneak')
+  );
+  const ok = await carpetLikeUseOnBlock(block);
   if (!sneakOn) sendSneakState(false);
   else sendSneakState(true);
-  return true;
+  return ok;
 }
 
 function createBot(host, port) {
