@@ -6,6 +6,23 @@ const path = require('path');
 const express = require('express');
 const session = require('express-session');
 const fetch = require('node-fetch');
+const Vec3 = require('vec3');
+
+function fromNotchianYaw(deg) {
+  return Math.PI - (Number(deg) * Math.PI / 180);
+}
+function fromNotchianPitch(deg) {
+  return -(Number(deg) * Math.PI / 180);
+}
+function toNotchianYaw(rad) {
+  let d = (Math.PI - rad) * 180 / Math.PI;
+  d = ((d % 360) + 360) % 360;
+  if (d > 180) d -= 360;
+  return Math.round(d * 10) / 10;
+}
+function toNotchianPitch(rad) {
+  return Math.round((-(rad) * 180 / Math.PI) * 10) / 10;
+}
 
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN;
 const DISCORD_CLIENT_ID = process.env.DISCORD_CLIENT_ID;
@@ -165,17 +182,21 @@ function startLoop() {
 
     async function doRightClick() {
       try {
-        // 有準星方塊時對它使用（蹲下可放置；不蹲開容器）
-        const block = bot.blockAtCursor(4.5);
+        safeControl('sneak', sneakOn);
+        const hit = raycastHit(4.5);
+        const block = hit && hit.block ? hit.block : bot.blockAtCursor(4.5);
         if (block && block.name !== 'air' && block.name !== 'cave_air') {
-          try {
-            await bot.activateBlock(block);
-            return;
-          } catch (e) {}
+          if (sneakOn || isPlaceableItem(bot.heldItem)) {
+            await placeAgainstBlock(block, hit);
+          } else {
+            await activateBlockNoLook(block);
+          }
+        } else {
+          try { bot.activateItem(false); } catch (e) {}
         }
-        try { bot.activateItem(false); } catch (e2) {}
       } catch (e) {
-        try { bot.activateItem(false); } catch (e3) {}
+        console.error('doRightClick:', e.message);
+        try { bot.activateItem(false); } catch (e4) {}
       }
     }
 
@@ -287,6 +308,406 @@ async function saveProfilesToDiscord() {
     console.error('Save profiles failed:', e.message);
   }
 }
+
+function getLookDirection() {
+  if (!bot || !bot.entity) return new Vec3(0, 0, -1);
+  const yaw = bot.entity.yaw;
+  const pitch = bot.entity.pitch;
+  return new Vec3(
+    -Math.sin(yaw) * Math.cos(pitch),
+    -Math.sin(pitch),
+    -Math.cos(yaw) * Math.cos(pitch)
+  );
+}
+
+/**
+ * Minecraft-style DDA voxel raycast from eyes along look.
+ * Returns first non-air block, the face the ray entered, and local cursor (0-1).
+ */
+function getEyeHeight() {
+  if (!bot || !bot.entity) return 1.62;
+  // Prefer live value from physics (updates when sneaking)
+  if (typeof bot.entity.eyeHeight === 'number' && bot.entity.eyeHeight > 0.5) {
+    return bot.entity.eyeHeight;
+  }
+  // Fallback: sneaking pose is shorter
+  const sneaking = !!(sneakOn || (bot.getControlState && bot.getControlState('sneak')));
+  return sneaking ? 1.27 : 1.62;
+}
+
+function raycastHit(maxDistance = 4.5) {
+  if (!bot || !bot.entity) return null;
+  const eyeH = getEyeHeight();
+  const eye = bot.entity.position.offset(0, eyeH, 0);
+  const dir = getLookDirection();
+  if (dir.x === 0 && dir.y === 0 && dir.z === 0) return null;
+
+  // Prefer engine raycast if it returns a real hit
+  try {
+    if (bot.world && typeof bot.world.raycast === 'function') {
+      const hit = bot.world.raycast(eye, dir, maxDistance);
+      if (hit && hit.block && hit.block.name !== 'air') {
+        let face = hit.faceVector || hit.face || null;
+        if (typeof face === 'number') {
+          const faces = [
+            new Vec3(0, -1, 0), new Vec3(0, 1, 0),
+            new Vec3(0, 0, -1), new Vec3(0, 0, 1),
+            new Vec3(-1, 0, 0), new Vec3(1, 0, 0)
+          ];
+          face = faces[face] || new Vec3(0, 1, 0);
+        } else if (face && !(face instanceof Vec3)) {
+          face = new Vec3(face.x || 0, face.y || 0, face.z || 0);
+        }
+        if (!face || (face.x === 0 && face.y === 0 && face.z === 0)) {
+          face = new Vec3(0, 1, 0);
+        }
+        let cursor = new Vec3(0.5, 0.5, 0.5);
+        const ip = hit.intersect || hit.position;
+        if (ip) {
+          const bp = hit.block.position;
+          cursor = new Vec3(
+            Math.max(0, Math.min(1, ip.x - bp.x)),
+            Math.max(0, Math.min(1, ip.y - bp.y)),
+            Math.max(0, Math.min(1, ip.z - bp.z))
+          );
+        }
+        return { block: hit.block, face, cursor };
+      }
+    }
+  } catch (e) {}
+
+  // DDA through the block grid (same idea as the vanilla client)
+  let x = Math.floor(eye.x);
+  let y = Math.floor(eye.y);
+  let z = Math.floor(eye.z);
+
+  const stepX = dir.x > 0 ? 1 : (dir.x < 0 ? -1 : 0);
+  const stepY = dir.y > 0 ? 1 : (dir.y < 0 ? -1 : 0);
+  const stepZ = dir.z > 0 ? 1 : (dir.z < 0 ? -1 : 0);
+
+  const tDeltaX = stepX !== 0 ? Math.abs(1 / dir.x) : Infinity;
+  const tDeltaY = stepY !== 0 ? Math.abs(1 / dir.y) : Infinity;
+  const tDeltaZ = stepZ !== 0 ? Math.abs(1 / dir.z) : Infinity;
+
+  let tMaxX = stepX !== 0 ? ((stepX > 0 ? (x + 1 - eye.x) : (eye.x - x)) / Math.abs(dir.x)) : Infinity;
+  let tMaxY = stepY !== 0 ? ((stepY > 0 ? (y + 1 - eye.y) : (eye.y - y)) / Math.abs(dir.y)) : Infinity;
+  let tMaxZ = stepZ !== 0 ? ((stepZ > 0 ? (z + 1 - eye.z) : (eye.z - z)) / Math.abs(dir.z)) : Infinity;
+
+  let face = new Vec3(0, 1, 0);
+  let t = 0;
+
+  for (let i = 0; i < 64; i++) {
+    if (t > maxDistance) break;
+
+    // skip the block we start inside
+    if (i > 0) {
+      const block = bot.blockAt(new Vec3(x, y, z));
+      if (block && block.name !== 'air' && block.name !== 'cave_air' && block.name !== 'void_air') {
+        // intersection point
+        const ix = eye.x + dir.x * t;
+        const iy = eye.y + dir.y * t;
+        const iz = eye.z + dir.z * t;
+        const cursor = new Vec3(
+          Math.max(0, Math.min(1, ix - x)),
+          Math.max(0, Math.min(1, iy - y)),
+          Math.max(0, Math.min(1, iz - z))
+        );
+        return { block, face, cursor };
+      }
+    }
+
+    if (tMaxX < tMaxY) {
+      if (tMaxX < tMaxZ) {
+        x += stepX;
+        t = tMaxX;
+        tMaxX += tDeltaX;
+        face = new Vec3(-stepX, 0, 0);
+      } else {
+        z += stepZ;
+        t = tMaxZ;
+        tMaxZ += tDeltaZ;
+        face = new Vec3(0, 0, -stepZ);
+      }
+    } else {
+      if (tMaxY < tMaxZ) {
+        y += stepY;
+        t = tMaxY;
+        tMaxY += tDeltaY;
+        face = new Vec3(0, -stepY, 0);
+      } else {
+        z += stepZ;
+        t = tMaxZ;
+        tMaxZ += tDeltaZ;
+        face = new Vec3(0, 0, -stepZ);
+      }
+    }
+  }
+
+  // last resort
+  const fallback = bot.blockAtCursor(maxDistance);
+  if (fallback && fallback.name !== 'air') {
+    return { block: fallback, face: new Vec3(0, 1, 0), cursor: new Vec3(0.5, 0.5, 0.5) };
+  }
+  return null;
+}
+
+function getLookFace(block) {
+  const hit = raycastHit(4.5);
+  if (hit && hit.block && block && hit.block.position.equals(block.position)) return hit.face;
+  return new Vec3(0, 1, 0);
+}
+
+
+function isContainerLike(block) {
+  if (!block || !block.name) return false;
+  const n = block.name.replace('minecraft:', '');
+  return /^(dispenser|dropper|chest|trapped_chest|barrel|hopper|furnace|smoker|blast_furnace|shulker_box|ender_chest|brewing_stand|lectern|crafter)$/.test(n) ||
+    n.endsWith('shulker_box');
+}
+
+function isPlantableSurface(block) {
+  if (!block || !block.name) return false;
+  const n = block.name.replace('minecraft:', '');
+  // all common soils + moss etc. for saplings / propagules / bamboo / sugar cane base
+  return /^(dirt|coarse_dirt|grass_block|podzol|mycelium|rooted_dirt|mud|muddy_mangrove_roots|farmland|moss_block|pale_moss_block|soul_soil|crimson_nylium|warped_nylium)$/.test(n) ||
+    n.includes('dirt') || n.endsWith('_nylium');
+}
+
+function isReplaceable(block) {
+  if (!block) return true;
+  const n = (block.name || '').replace('minecraft:', '');
+  return n === 'air' || n === 'cave_air' || n === 'void_air' ||
+    n === 'water' || n === 'lava' || n === 'short_grass' || n === 'tall_grass' ||
+    n === 'fern' || n === 'dead_bush' || n === 'snow' || n === 'vine' ||
+    n.includes('sapling') || n.endsWith('_leaves') || n === 'light';
+}
+
+/**
+ * When crosshair is on a container/log/etc, find a nearby plantable surface
+ * (dirt, coarse dirt, moss, ...) with replaceable block above — the real plant spot.
+ */
+function findNearbyPlantSpot(fromBlock, maxR = 2) {
+  if (!bot || !fromBlock) return null;
+  const o = fromBlock.position;
+  const candidates = [];
+  for (let dy = -2; dy <= 1; dy++) {
+    for (let dx = -maxR; dx <= maxR; dx++) {
+      for (let dz = -maxR; dz <= maxR; dz++) {
+        if (dx === 0 && dy === 0 && dz === 0) continue;
+        const pos = o.offset(dx, dy, dz);
+        const soil = bot.blockAt(pos);
+        if (!isPlantableSurface(soil)) continue;
+        const above = bot.blockAt(pos.offset(0, 1, 0));
+        if (!isReplaceable(above)) continue;
+        // prefer lower and closer to the look direction
+        const dist = Math.abs(dx) + Math.abs(dy) + Math.abs(dz);
+        const score = dist + (dy > 0 ? 2 : 0) + (dy < 0 ? -0.5 : 0);
+        candidates.push({ block: soil, score, face: new Vec3(0, 1, 0), cursor: new Vec3(0.5, 1, 0.5) });
+      }
+    }
+  }
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => a.score - b.score);
+  return candidates[0];
+}
+
+function isPlaceableItem(item) {
+  if (!item) return false;
+  const n = (item.name || '').replace('minecraft:', '');
+  if (!n) return false;
+  try {
+    const md = require('minecraft-data')(bot.version);
+    if (md.blocksByName && md.blocksByName[n]) return true;
+    if (md.itemsByName && md.itemsByName[n] && md.blocksByName && md.blocksByName[n]) return true;
+  } catch (e) {}
+  if (n.includes('sapling') || n.includes('torch') || n.includes('seed') || n.includes('propagule')) return true;
+  if (n.endsWith('_block') || n.endsWith('_log') || n.endsWith('_planks') || n.endsWith('_wool')) return true;
+  return /dirt|cobble|stone|glass|slab|stairs|fence|wall|carpet|button|lever|rail|flower|mushroom|kelp|bamboo|sugar_cane|cactus|obsidian|sand|gravel|netherrack|deepslate|basalt|leaves|moss|sculk|candle|banner|sign|frame|pot|head|skull|concrete|terracotta|ice|snow|clay|sponge|hay|melon|pumpkin|ladder|scaffolding|honey|slime|tnt|piston|observer|dropper|dispenser|hopper|chest|barrel|shulker/.test(n);
+}
+
+async function activateBlockNoLook(block) {
+  if (!bot || !block) return;
+  try {
+    await bot.activateBlock(block);
+  } catch (e) {
+    try { bot.activateItem(false); } catch (e2) {}
+  }
+}
+
+let placeSeq = 1;
+
+function faceToDirection(face) {
+  if (!face) return 1;
+  if (face.y > 0) return 1;
+  if (face.y < 0) return 0;
+  if (face.z < 0) return 2;
+  if (face.z > 0) return 3;
+  if (face.x < 0) return 4;
+  if (face.x > 0) return 5;
+  return 1;
+}
+
+function sendSneakState(on) {
+  safeControl('sneak', !!on);
+  try {
+    bot._client.write('entity_action', {
+      entityId: bot.entity.id,
+      actionId: on ? 0 : 1,
+      jumpBoost: 0
+    });
+  } catch (e) {}
+}
+
+/**
+ * Carpet USE equivalent (client-side):
+ * raytrace block + face, then useItemOn = activateBlock / block_place packet.
+ * Does NOT wait for blockUpdate (placeBlock waits 5s and feels like "only swing").
+ */
+async function carpetLikeUseOnBlock(block, forcedFace, forcedCursor) {
+  if (!bot || !block) return false;
+
+  let face = forcedFace || new Vec3(0, 1, 0);
+  let cursor = forcedCursor || new Vec3(0.5, 0.5, 0.5);
+
+  if (!forcedFace) {
+    const hit = raycastHit(4.5);
+    if (hit && hit.block && hit.block.position.equals(block.position)) {
+      face = hit.face;
+      cursor = hit.cursor;
+    } else {
+      face = getLookFace(block);
+    }
+  }
+
+  console.log(
+    'PLACE face',
+    face.x, face.y, face.z,
+    'cursor',
+    Number(cursor.x).toFixed(2), Number(cursor.y).toFixed(2), Number(cursor.z).toFixed(2),
+    'on',
+    block.name,
+    'at',
+    block.position.x, block.position.y, block.position.z
+  );
+
+  try {
+    if (typeof bot._genericPlace === 'function') {
+      await bot._genericPlace(block, face, {
+        forceLook: 'ignore',
+        swingArm: 'right',
+        showHand: true,
+        delta: cursor
+      });
+      return true;
+    }
+  } catch (e) {
+    console.error('_genericPlace:', e.message);
+  }
+
+  try {
+    await bot.activateBlock(block, face, cursor);
+    return true;
+  } catch (e) {
+    console.error('activateBlock:', e.message);
+  }
+
+  let sequence = 0;
+  try {
+    if (typeof bot._nextSequence === 'function') sequence = bot._nextSequence();
+    else sequence = placeSeq++;
+  } catch (e) {
+    sequence = placeSeq++;
+  }
+  const direction = faceToDirection(face);
+  const payloads = [
+    ['block_place', {
+      location: block.position,
+      direction,
+      hand: 0,
+      cursorX: cursor.x,
+      cursorY: cursor.y,
+      cursorZ: cursor.z,
+      insideBlock: false,
+      sequence,
+      worldBorderHit: false
+    }],
+    ['use_item_on', {
+      hand: 0,
+      location: block.position,
+      direction,
+      cursorPos: { x: cursor.x, y: cursor.y, z: cursor.z },
+      insideBlock: false,
+      sequence
+    }]
+  ];
+  for (const [name, data] of payloads) {
+    try {
+      bot._client.write(name, data);
+      try { bot.swingArm('right'); } catch (e) {}
+      return true;
+    } catch (e) {
+      console.error(name + ' fail:', e.message);
+    }
+  }
+  try { bot.swingArm('right'); } catch (e) {}
+  return false;
+}
+
+async function placeAgainstBlock(block, hit) {
+  if (!bot || !block) return false;
+  sendSneakState(true);
+  await new Promise((r) => setTimeout(r, 50));
+
+  const held = bot.heldItem;
+  const heldName = held ? (held.name || '').replace('minecraft:', '') : '';
+  const yaw = bot.entity ? toNotchianYaw(bot.entity.yaw) : '?';
+  const pitch = bot.entity ? toNotchianPitch(bot.entity.pitch) : '?';
+  console.log(
+    'USE',
+    heldName || 'empty',
+    'on',
+    block.name,
+    'at',
+    block.position.x, block.position.y, block.position.z,
+    'sneak=',
+    !!bot.getControlState('sneak'),
+    'eyeH=',
+    getEyeHeight().toFixed(2),
+    'look=',
+    yaw, pitch
+  );
+
+  let target = block;
+  let face = hit ? hit.face : null;
+  let cursor = hit ? hit.cursor : null;
+
+  // Looking at dispenser/container/log while holding something that plants on soil:
+  // place on nearby plantable surface (dirt / coarse dirt / moss / ...) instead.
+  // This is the tree-farm case: crosshair on dispenser, sapling goes on the dirt below.
+  const plantItem = heldName.includes('sapling') || heldName.includes('propagule') ||
+    heldName === 'bamboo' || heldName === 'sugar_cane' || heldName === 'cactus';
+  if (plantItem && !isPlantableSurface(block)) {
+    const spot = findNearbyPlantSpot(block);
+    if (spot) {
+      console.log(
+        'PLANT_ON',
+        spot.block.name,
+        'at',
+        spot.block.position.x, spot.block.position.y, spot.block.position.z,
+        '(was looking at', block.name + ')'
+      );
+      target = spot.block;
+      face = spot.face;
+      cursor = spot.cursor;
+    }
+  }
+
+  const ok = await carpetLikeUseOnBlock(target, face, cursor);
+  if (!sneakOn) sendSneakState(false);
+  else sendSneakState(true);
+  return ok;
+}
+
 
 function createBot(host, port) {
   if (bot) {
