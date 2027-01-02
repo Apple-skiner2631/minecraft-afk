@@ -564,6 +564,15 @@ function getLookFace(block) {
 }
 
 
+
+
+
+/**
+ * When holding sapling and primary hit is log/dispenser/etc,
+ * find a nearby soil block that has air above it (the real plant spot).
+ * Searches around the hit, preferring below/diagonal.
+ */
+
 function isPlaceableItem(item) {
   if (!item) return false;
   const n = (item.name || '').replace('minecraft:', '');
@@ -616,31 +625,33 @@ function sendSneakState(on) {
  * raytrace block + face, then useItemOn = activateBlock / block_place packet.
  * Does NOT wait for blockUpdate (placeBlock waits 5s and feels like "only swing").
  */
-async function carpetLikeUseOnBlock(block) {
+async function carpetLikeUseOnBlock(block, forcedFace, forcedCursor) {
   if (!bot || !block) return false;
 
-  // Use real raycast hit so face + cursor match where the crosshair is
-  // (fixes placing on dirt diagonally below a dispenser while looking at it)
-  let face = new Vec3(0, 1, 0);
-  let cursor = new Vec3(0.5, 0.5, 0.5);
-  const hit = raycastHit(4.5);
-  if (hit && hit.block && hit.block.position.equals(block.position)) {
-    face = hit.face;
-    cursor = hit.cursor;
-  } else {
-    face = getLookFace(block);
+  let face = forcedFace || new Vec3(0, 1, 0);
+  let cursor = forcedCursor || new Vec3(0.5, 0.5, 0.5);
+
+  if (!forcedFace) {
+    const hit = raycastHit(4.5);
+    if (hit && hit.block && hit.block.position.equals(block.position)) {
+      face = hit.face;
+      cursor = hit.cursor;
+    } else {
+      face = getLookFace(block);
+    }
   }
 
   console.log(
     'PLACE face',
     face.x, face.y, face.z,
     'cursor',
-    cursor.x.toFixed(2), cursor.y.toFixed(2), cursor.z.toFixed(2),
+    Number(cursor.x).toFixed(2), Number(cursor.y).toFixed(2), Number(cursor.z).toFixed(2),
     'on',
-    block.name
+    block.name,
+    'at',
+    block.position.x, block.position.y, block.position.z
   );
 
-  // Prefer mineflayer _genericPlace (same packet as placeBlock, no wait)
   try {
     if (typeof bot._genericPlace === 'function') {
       await bot._genericPlace(block, face, {
@@ -655,7 +666,6 @@ async function carpetLikeUseOnBlock(block) {
     console.error('_genericPlace:', e.message);
   }
 
-  // activateBlock(block, direction, cursorPos) = useItemOn style
   try {
     await bot.activateBlock(block, face, cursor);
     return true;
@@ -663,11 +673,13 @@ async function carpetLikeUseOnBlock(block) {
     console.error('activateBlock:', e.message);
   }
 
-  // Raw packet fallback
-  let sequence = placeSeq++;
+  let sequence = 0;
   try {
     if (typeof bot._nextSequence === 'function') sequence = bot._nextSequence();
-  } catch (e) {}
+    else sequence = placeSeq++;
+  } catch (e) {
+    sequence = placeSeq++;
+  }
   const direction = faceToDirection(face);
   const payloads = [
     ['block_place', {
@@ -705,10 +717,10 @@ async function carpetLikeUseOnBlock(block) {
 
 async function placeAgainstBlock(block) {
   if (!bot || !block) return false;
-  const wantSneak = true;
-  sendSneakState(wantSneak);
-  // one physics tick for sneak to sync via mineflayer movement packets
+  sendSneakState(true);
+  // let sneak state sync one physics tick
   await new Promise((r) => setTimeout(r, 50));
+
   const held = bot.heldItem;
   console.log(
     'USE',
@@ -720,11 +732,14 @@ async function placeAgainstBlock(block) {
     'sneak=',
     !!bot.getControlState('sneak')
   );
+
+  // Use real raycast hit (face + cursor) — no forced retarget
   const ok = await carpetLikeUseOnBlock(block);
   if (!sneakOn) sendSneakState(false);
   else sendSneakState(true);
   return ok;
 }
+
 
 function createBot(host, port) {
   if (bot) {
